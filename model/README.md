@@ -17,10 +17,10 @@ On an NVIDIA machine:
 
 On an Apple silicon Mac:
 
-- macOS 15 or newer and at least 23,812 MiB of memory (the `medium` tier's need in `model/metal/tiers.json`). Setup checks the total memory, not what is free: with other programs holding memory a server can still fail to start, and setup then stops with exit 1.
+- macOS 15 or newer and at least 26,612 MiB of memory (the `large` tier's need in `model/metal/tiers.json`). Setup checks the total memory, not what is free: with other programs holding memory a server can still fail to start, and setup then stops with exit 1.
 - Docker Desktop: setup's tool and the gate run in containers, and the lab's containers reach the servers at `host.docker.internal`.
 - `uv`, `git` and `curl` on `PATH`. Setup installs none of them. `uv` builds the servers' Python environment, `git` fetches the two packages the environment takes from git commits, and `curl` checks the ports are free and reads each server's `/health`.
-- Disk in the cache directory: 4,200 MiB for the Python environment together with `uv`'s package cache beside it, and 3,000 MiB of weights for the chat model, 1,200 MiB for the embedding model and 700 MiB for the reranker (the figures in `model/metal/tiers.json`). Setup checks there is room for whichever of these is not already there.
+- Disk in the cache directory: 4,200 MiB for the Python environment together with `uv`'s package cache beside it, and 5,800 MiB of weights for the chat model, 1,200 MiB for the embedding model and 700 MiB for the reranker (the figures in `model/metal/tiers.json`). Setup checks there is room for whichever of these is not already there.
 
 ## Set it up
 
@@ -98,9 +98,9 @@ Each server is the leader of its own process group and runs with exactly this en
 ```bash
 model/metal/servers.sh status
 model/metal/servers.sh stop                                        # all three: reranker, embedding, chat
-model/metal/servers.sh start metal-qwen3.5-4b-mlx-4bit             # all three: chat first, the others once it answers /health
+model/metal/servers.sh start metal-qwen3.5-9b-mlx-4bit             # all three: chat first, the others once it answers /health
 model/metal/servers.sh stop rerank
-model/metal/servers.sh start metal-qwen3.5-4b-mlx-4bit rerank
+model/metal/servers.sh start metal-qwen3.5-9b-mlx-4bit rerank
 ```
 
 `stop` ends each server's process group and waits until it has no member; a server whose first process has ended while others of its group are alive still counts as running. If a server's processes survive `SIGKILL`, `stop` says so, stops the others and exits 1. `start` refuses a server that is already running. A server's log is `<directory>/vllm-metal/run/<server>.log` (`chat`, `embed`, `rerank`), written again at each start; its pid file is beside it. The servers are not started again when the Mac restarts: start them with the command above.
@@ -129,7 +129,7 @@ vLLM-Metal serves the Qwen3 reranker (`mku64/Qwen3-Reranker-0.6B-mlx-8Bit`) as a
 | `--embed-port <n>` | Port of the embedding server. Default `8001`; `8101` on a Mac. |
 | `--rerank-port <n>` | Port of the reranker server. Default `8002`; `8102` on a Mac. |
 | `--host <docker-host>` | Docker address of the GPU machine, when it is not the machine setup runs on. Given on a Mac, it sets up that NVIDIA machine. |
-| `--tier <name>` | Use `large`, `medium` or `small` instead of the largest that fits. It must still fit. On a Mac the one tier is `medium`, and no other name is accepted. |
+| `--tier <name>` | Use `large`, `medium` or `small` instead of the largest that fits. It must still fit. On a Mac the one tier is `large`, and no other name is accepted. |
 | `--check` | Run the checks and the selection, print the result, change nothing. An existing `model/.env` does not stop it. |
 | `--keep-env` | Use the existing `model/.env` as it is, key included. `--cache-dir`, `--bind`, `--port`, `--embed-port` and `--rerank-port` are then not accepted, and the address in the file is not checked again, with `--host` included. |
 
@@ -172,11 +172,11 @@ Beside every tier:
 
 Setup selects on the memory that is free when it runs, not on the size of the card. If nothing fits it stops and says how much is short; it never starts a tier that does not fit.
 
-On an Apple silicon Mac there is one tier, in `model/metal/tiers.json`. Its need is the peak memory of the three servers together, 23,300 MiB, plus a margin of 512 MiB, compared with the Mac's total memory:
+On an Apple silicon Mac there is one tier, in `model/metal/tiers.json`. Its need is the peak memory of the three servers together, 26,100 MiB, plus a margin of 512 MiB, compared with the Mac's total memory:
 
 | Tier | Chat model | Context | Requests at once | Needs in total |
 |---|---|---|---|---|
-| `medium` | Qwen3.5-4B, MLX 4-bit (`mlx-community/Qwen3.5-4B-4bit`) | 32,768 tokens | 4 | 23,812 MiB |
+| `large` | Qwen3.5-9B, MLX 4-bit (`mlx-community/Qwen3.5-9B-MLX-4bit`) | 32,768 tokens | 4 | 26,612 MiB |
 
 Beside it, in `model/metal/retrieval.env`:
 
@@ -240,7 +240,7 @@ The gate is a script that decides whether the running servers are fit for the la
 - Embedding: no key and a wrong key are rejected and the right key accepted; the model is listed; every vector has the configured number of dimensions and unit length within a tolerance; for a fixed set of queries, each with one passage that answers it and several that do not, the answering passage is the most similar in at least the configured share; an input over the limit is refused; several batches sent at once are all answered.
 - Reranker: the same key checks; the model is listed; for the same set, the answering passage is ranked first in at least the configured share; a document over the limit is refused, and accepted with `max_tokens_per_doc`; several requests sent at once are all answered.
 
-Thresholds are in `model/gate/gate.config.json`. They and the fixed set of queries are chosen, not measured, and they are the same for every tier: 20 rounds of 4 tool-calling conversations with at least 95% correct and no server fault; 4 prompts of at least 14,000 tokens at once; vectors of unit length within 0.001; the answering passage first in at least 90% of the fixed set, for the embedding server and for the reranker; 4 batches of 32 inputs, and 4 reranker requests, at once. Each request may take 180 seconds. The report has the sections `auth`, `toolCalling` and `context` for the chat server, `embedding` and `reranker`, and its `failures` names each check that failed.
+Thresholds are in `model/gate/gate.config.json`. They and the fixed set of queries are chosen, not measured, and they are the same for every tier: 20 rounds of 4 tool-calling conversations with at least 95% correct and no server fault; 4 prompts of at least 14,000 tokens at once; vectors of unit length within 0.001; the answering passage first in at least 90% of the fixed set, for the embedding server and for the reranker; 4 batches of 32 inputs, and 4 reranker requests, at once. Each request may take 180 seconds. The long prompts are asked with the model's thinking off (`chat_template_kwargs: { enable_thinking: false }`); the tool-calling conversations keep it on. The check is about holding the prompts at once, and reasoning counts against the output allowance, so with thinking on a reply could spend all of it and answer nothing. The report has the sections `auth`, `toolCalling` and `context` for the chat server, `embedding` and `reranker`, and its `failures` names each check that failed. Each entry of `context.requests` carries `finishReason`, the reply's `finish_reason`: `length` when it ended at the output allowance, `null` when the request failed.
 
 Setup runs it for you. To run it yourself, from `model/gate/`, on any machine that can reach the servers:
 
@@ -258,7 +258,7 @@ It prints a JSON report and exits 0 on a pass, 1 if a check failed, and 2 if it 
 
 ## Known limits
 
-- The Metal toolchain has one tier, `medium`; setup on a Mac selects it or stops.
+- The Metal toolchain has one tier, `large`; setup on a Mac selects it or stops.
 - On a Mac the machine check compares the tier's need with the total memory, not the free memory; a server that cannot get its memory fails at start-up (exit 1).
 - The Metal servers are not started again after the Mac restarts.
 - The PyTorch build of the Metal environment is a dated nightly on PyTorch's index. When the index stops serving it, the install fails naming the package.

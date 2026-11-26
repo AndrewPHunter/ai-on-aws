@@ -7,6 +7,6 @@
   "embeddingDownloadMiB": 1200,
   "rerankerDownloadMiB": 700,
   "tiers": [
-    { "name": "medium", "profile": "metal-qwen3.5-4b-mlx-4bit", "serversPeakMiB": 23300, "downloadMiB": 3000 }
+    { "name": "large", "profile": "metal-qwen3.5-9b-mlx-4bit", "serversPeakMiB": 26100, "downloadMiB": 5800 }
   ]
 }

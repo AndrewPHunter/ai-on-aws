@@ -308,7 +308,7 @@ missing or not responding, and failure to start the tool.
 | Chat | Key | no key and a wrong key are rejected with 401; the right key is accepted |
 | Chat | Model listed | the profile's model name is listed |
 | Chat | Tool calling under load | conversations run several at once; the share that ends correctly is at or above the threshold, and none shows a server fault |
-| Chat | Long prompts at once | several long prompts sent together are each answered from their own content, and none with another's |
+| Chat | Long prompts at once | several long prompts, asked with the model's thinking off and sent together, are each answered from their own content, and none with another's |
 | Embedding | Key, model listed | as for chat; the model's name is listed |
 | Embedding | Vectors | every vector has the configured number of dimensions and unit length within a tolerance |
 | Embedding | Ranking | for a fixed synthetic set, the passage that answers each query is the most similar in at least the threshold share |
