@@ -160,7 +160,8 @@ type Completion = {
   reasoningChars: number
 }
 
-type ChatOptions = { stream: boolean; maxTokens: number; seed: number; tools?: unknown[] }
+// thinking: false sends chat_template_kwargs { enable_thinking: false }; true sends nothing, so the model's own default holds.
+type ChatOptions = { stream: boolean; maxTokens: number; seed: number; thinking: boolean; tools?: unknown[] }
 
 class HttpError extends Error {
   readonly status: number
@@ -219,6 +220,7 @@ function createClient(baseUrl: string, modelId: string, apiKey: string, config: 
       stream: options.stream,
     }
     if (options.tools) body.tools = options.tools
+    if (!options.thinking) body.chat_template_kwargs = { enable_thinking: false }
     if (options.stream) body.stream_options = { include_usage: true }
 
     const response = await fetch(`${root}/chat/completions`, {
@@ -416,6 +418,7 @@ async function runToolConversation(client: Client, config: GateConfig, own: Conv
     stream: own.stream,
     maxTokens: config.toolCalling.maxTokens,
     seed: config.seed + own.index,
+    thinking: true,
     tools: [LOOKUP_TOOL],
   }
   const messages: ChatMessage[] = [
@@ -511,7 +514,14 @@ async function checkToolCalling(client: Client, config: GateConfig, random: () =
 
 // ---------- check 3: long prompts held at the same time ----------
 
-type ContextRequestResult = { index: number; promptTokens: number | null; found: boolean; detail: string; latencyMs: number }
+type ContextRequestResult = {
+  index: number
+  promptTokens: number | null
+  finishReason: string | null // the reply's finish_reason; null when the request failed
+  found: boolean
+  detail: string
+  latencyMs: number
+}
 
 type ContextResult = {
   concurrency: number
@@ -524,7 +534,8 @@ type ContextResult = {
 async function checkContext(client: Client, config: GateConfig, random: () => number): Promise<ContextResult> {
   const { concurrency, minPromptTokens, maxTokens } = config.context
   const question = 'What is the verification code stated in the log above? Reply with the code only.'
-  const plain: ChatOptions = { stream: false, maxTokens, seed: config.seed }
+  // Thinking off: the check is about holding the prompts, and reasoning would count against maxTokens.
+  const plain: ChatOptions = { stream: false, maxTokens, seed: config.seed, thinking: false }
 
   // Measure how many tokens the server counts per filler line, then size each prompt from that.
   const sampleLines = 200
@@ -556,6 +567,7 @@ async function checkContext(client: Client, config: GateConfig, random: () => nu
         return {
           index: prompt.index,
           promptTokens: reply.promptTokens,
+          finishReason: reply.finishReason,
           found: reply.content.includes(prompt.code) && !leaked,
           detail: reply.content.slice(0, 120),
           latencyMs: Math.round(performance.now() - requestStarted),
@@ -564,6 +576,7 @@ async function checkContext(client: Client, config: GateConfig, random: () => nu
         return {
           index: prompt.index,
           promptTokens: null,
+          finishReason: null,
           found: false,
           detail: error instanceof Error ? error.message : String(error),
           latencyMs: Math.round(performance.now() - requestStarted),
