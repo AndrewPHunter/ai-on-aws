@@ -31,7 +31,7 @@ Three files configure the servers, passed explicitly by name:
 | Configuration | Location | Controls |
 |---|---|---|
 | Machine settings | `model/.env`, ignored by git | Toolchain and the retrieval settings file, bind address, ports and URLs, cache directory, user and API key |
-| Chat profile | `model/profiles/` | Chat model and revision, context length, concurrency, cache bytes and startup memory share |
+| Chat profile | `model/profiles/` | Chat model and revision, context length, concurrency, cache bytes and startup memory share; on Metal also the chat template |
 | Retrieval settings | `model/retrieval.env` (NVIDIA), `model/metal/retrieval.env` (Metal) | Embedding and reranker models and revisions, served names, input limits, cache bytes, startup memory shares and embedding dimensions; on Metal also the reranker's model overrides and its prompt template |
 
 The machine settings name the toolchain (`MODEL_TOOLCHAIN`) and the
@@ -48,9 +48,10 @@ toolchains.
 
 Metal's other files: `model/metal/requirements.in` (what the environment is
 made of), `model/metal/requirements.txt` (the lock), `model/metal/lock.sh`
-(regenerates the lock in a container), `model/metal/qwen3_reranker.jinja`
-(the reranker's prompt template), `model/metal/steps.sh` (setup's Metal
-sequence) and `model/metal/servers.sh` (start, stop, status).
+(regenerates the lock in a container), `model/metal/qwen3.5_chat.jinja`
+(the chat server's chat template), `model/metal/qwen3_reranker.jinja` (the
+reranker's prompt template), `model/metal/steps.sh` (setup's Metal sequence)
+and `model/metal/servers.sh` (start, stop, status).
 
 ## Servers
 
@@ -339,6 +340,7 @@ missing or not responding, and failure to start the tool.
 | `model/tiers.json` | NVIDIA memory and disk requirements; hardware minimums | Setup |
 | `model/metal/tiers.json` | Metal memory and disk requirements; the least macOS version | Setup |
 | `model/metal/requirements.in`, `requirements.txt`, `lock.sh` | The Metal servers' Python environment and its lock | Setup |
+| `model/metal/qwen3.5_chat.jinja` | The Metal chat server's chat template | Metal chat server |
 | `model/metal/qwen3_reranker.jinja` | The Metal reranker's prompt template | Metal reranker server |
 | `model/.env` | Machine settings | Servers, gate, agents, knowledge embedding stage and retrieval service |
 | `model/setup.sh`, `model/metal/steps.sh` | Setup sequence | Operator |
