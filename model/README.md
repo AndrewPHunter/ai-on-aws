@@ -115,6 +115,16 @@ To regenerate the lock after changing `requirements.in` (in a container with net
 model/metal/lock.sh
 ```
 
+### The chat template
+
+The Metal chat profile sets `CHAT_CHAT_TEMPLATE=metal/qwen3.5_chat.jinja`, a path relative to `model/`. `model/metal/servers.sh` passes that file to vLLM with `--chat-template`. When the setting is missing or empty, or `model/<value>` is not a file, the script refuses to start the chat server and exits 2; there is no fallback to the model's template.
+
+`model/metal/qwen3.5_chat.jinja` is made from `chat_template.jinja` in `mlx-community/Qwen3.5-9B-MLX-4bit` at revision `938d8919941c6e7efd3c7150eff7fe9d12afa631` (the source file: 7756 bytes, sha256 `a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715`), under the licence the model card gives, Apache-2.0. It has one change, to historical assistant messages after the latest user query: when reasoning is absent or empty after trimming, the template writes the closing `</think>` boundary before the content and tool calls, with no opening `<think>` block. Nonempty reasoning supplied to the template in `reasoning_content` or extracted from the message's `<think>` block is written in the source template's full thinking block. Earlier history, tool calls and responses, and validation errors use the source template's behavior.
+
+Clients supply historical reasoning in the assistant message's `reasoning` field; vLLM exposes it to the template as `reasoning_content`. The `/chat/completions` endpoint also accepts the deprecated request field `reasoning_content` as an alias for `reasoning`.
+
+The generation prefix opens `<think>` when thinking is on. With `chat_template_kwargs: { enable_thinking: false }`, it emits the empty, closed thinking block that disables thinking for the new response. This setting does not discard nonempty reasoning supplied in the history.
+
 ### The reranker's template
 
 vLLM-Metal serves the Qwen3 reranker (`mku64/Qwen3-Reranker-0.6B-mlx-8Bit`) as a sequence classifier, with model overrides and a prompt template. `model/metal/qwen3_reranker.jinja` is vLLM's own file `examples/pooling/score/template/qwen3_reranker.jinja` at tag `v0.34.0`, copied byte for byte (685 bytes, sha256 `e1ee98e69aab7b2da366edf1c50efcef37e34b4a0c50fb816336213e68d9047a`), under vLLM's licence, Apache-2.0. Every character is part of the prompt, so it carries no comment. Without it the reranker answers but ranks wrongly.

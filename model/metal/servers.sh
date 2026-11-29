@@ -183,11 +183,15 @@ start_one() {
       share=$(setting "$profile_file" CHAT_GPU_MEMORY_UTILIZATION)
       tool_parser=$(setting "$profile_file" CHAT_TOOL_CALL_PARSER)
       reasoning_parser=$(setting "$profile_file" CHAT_REASONING_PARSER)
+      template=$(setting "$profile_file" CHAT_CHAT_TEMPLATE)
+      [ -n "$template" ] || die "${profile_file#"$model_dir"/}: CHAT_CHAT_TEMPLATE is empty."
+      [ -f "$model_dir/$template" ] || die "${profile_file#"$model_dir"/}: CHAT_CHAT_TEMPLATE names model/$template, which is not a file."
       launch chat "$log" -- "$repo" --revision "$revision" --served-model-name "$served" \
         --host 127.0.0.1 --port "$port" \
         --max-model-len "$max_len" --max-num-seqs "$max_seqs" \
         --kv-cache-memory-bytes "$cache_bytes" --gpu-memory-utilization "$share" \
-        --enable-auto-tool-choice --tool-call-parser "$tool_parser" --reasoning-parser "$reasoning_parser"
+        --enable-auto-tool-choice --tool-call-parser "$tool_parser" --reasoning-parser "$reasoning_parser" \
+        --chat-template "$model_dir/$template"
       ;;
     embed)
       repo=$(setting "$retrieval_file" EMBED_MODEL_REPO)
