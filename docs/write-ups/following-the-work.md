@@ -8,7 +8,7 @@ The user sees a completed request. Inside that request, a call failed, a recover
 
 This is familiar territory for distributed systems. A caller's knowledge and a service's state can disagree, and the evidence we need lives on both sides of the boundary. Inference adds more work along the way: interpreting the report, choosing a tool, searching again when evidence is missing, and deciding whether to finish. We need to observe those operations with the same care as the database write they eventually produce.
 
-The [security essay](whose-authority-is-the-agent-using.md) followed whose authority the work uses. Here we follow the work itself: how to establish what happened, retain enough context to investigate it, and compare it with other requests. That gives evaluation something concrete to judge beyond the final answer.
+The [security essay](whose-authority-is-the-agent-using.md) followed whose authority the work uses. Here we follow the work itself: how to establish what happened, retain enough context to investigate it, and compare it with other requests. This is the telemetry foundation for observability: the ability to understand behavior from the evidence the system provides. Evaluation can add judgments about whether the observed work met its expectations, giving those investigations more to work with than the final answer.
 
 ## The final response arrives too late to be our only record
 
