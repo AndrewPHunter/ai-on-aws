@@ -100,7 +100,7 @@ A question is sent only when all admission rules pass:
 | `orchestrator/strands.ts` | Screening, tool and hooks, question ids, admission timing, steps and response | HTTP, token validation |
 | `orchestrator/decisions.ts` | Pure functions for question admission, model feedback, visible questions, outcomes, reply and citations | Strands, sub-agents, clock |
 | `orchestrator/sub-agents.ts` | Sub-agent HTTP calls, target tokens, timeouts and failure messages | Model, loop |
-| `expert/checks.ts` (the label expert's) | The number rule, and moving the citation numbers of a reply as `replyFor` writes it | The orchestrator |
+| `expert/checks.ts` (the label expert's) | The number rule, and moving a reply's citation numbers | The orchestrator |
 | `tools/tool-token.ts` (shared) | Token exchange for each target audience and scope, and exchange failure messages | Model, loop |
 | `run/*`, `contract/*`, `model/served.ts` (shared) | The state every run keeps, the record, startup, the HTTP contract on the SDK server, the wording of a model failure | This agent |
 
@@ -124,7 +124,7 @@ The expert accepts `agents:expert` or `agents:expert:delegated`. Desk staff use 
 1. Code sends every accepted message to intake once, unchanged and under its original id, regardless of model behaviour or failure. A failed intake token exchange prevents the call and counts as a screening failure (invariant 7).
 2. A label question reaches the expert only with valid medicine and question text, a valid replacement id if supplied, numbers drawn from the message, room within two questions per round and two rounds, and enough time for the call. Rejections are reported to the model and named in the reply. Each accepted question makes one call, without retry.
 3. For each question, the model receives the expert's label answer or incomplete status, stop reason and reply. It receives no other run data, including the intake result.
-4. The reply is written by code. No text from the orchestrator's model is in it, and each expert reply shown is word for word, except that its citation numbers are moved to their place in the combined list. A question that was replaced is not shown.
+4. The reply is written by code. No text from the orchestrator's model is in it, and each expert reply shown is word for word, except that every citation number in it is moved to its place in the combined list. An expert reply from a run that stopped is shown too, after a sentence saying it is incomplete and why. A question that was replaced is not shown.
 5. Citations are those of the expert replies shown, in that order, so that each number in the reply names its own citation. Case actions are the intake agent's. `label_answer` is absent.
 6. A run ends `completed` only when screening completed and every question asked was answered, or replaced by one that was. Each other ending is the row of "How it ends" that describes it.
 7. Each sub-agent receives a token exchanged for its audience and scope, never the orchestrator's inbound token. A failed exchange fails that call.
@@ -139,7 +139,7 @@ The expert accepts `agents:expert` or `agents:expert:delegated`. Desk staff use 
 | Completed | None asked, or every question (or its replacement) answered | `completed` | none | "Thank you for your message.", then the results |
 | Completed | One not put, one neither answered nor replaced, or the model's loop failed | `stopped` | `label_question_unanswered` | "Thank you for your message.", then "A question in this message was not answered", then what was obtained |
 | Did not complete | A label answer obtained | `stopped` | `adverse_event_screening_incomplete` | "The screening of this message for an adverse event did not complete", why, and, unless the intake agent's run ended `stopped`, "Send it again."; then the label answer |
-| Did not complete | Nothing obtained | `failed` | the reason | The reason |
+| Did not complete | No label answer obtained | `failed` | the reason | The reason; then each question shown, with any incomplete expert answer and its citations as in "The reply" |
 
 Screening is complete only when intake returns `completed`. A stopped intake run can mean that the report check found an adverse event but no case was recorded ([intake invariant 14](intake-agent-handwritten.md#always-true)).
 
@@ -157,12 +157,12 @@ When screening completes, code addresses the reply to the sender and joins these
 | | Already open: "Your report is already recorded under reference `<case id>`." |
 | | Follow-up recorded: "We have added what you told us to report `<case id>`." |
 | | No case action: no sentence |
-| Each question shown | A heading followed by the expert's reply, or a fixed explanation of why it was not answered. Formatting is defined below |
+| Each question shown | A heading followed by the expert's reply; for an expert run that stopped with a reply, a sentence saying it is incomplete and why, then that reply; otherwise a fixed explanation of why it was not answered. Formatting is defined below |
 | Sign-off | "Medical Information", for `completed` only |
 
-A single visible question has the heading "On your question:". Multiple questions use "On your question `<n>`:", retaining the question's original number (1 for `q1`). The expert's reply follows word for word, with citation numbers adjusted to the combined list. A rejected question stays in one paragraph: heading, "it was not put to the label expert.", and the reason. An incomplete expert response uses the heading, then "The label expert did not answer this question." and the reason.
+A single visible question has the heading "On your question:". Multiple questions use "On your question `<n>`:", retaining the question's original number (1 for `q1`). The expert's reply follows word for word, with every citation number in it, wherever it stands, moved to its place in the combined list, and its citations join that list in order. A rejected question stays in one paragraph: heading, "it was not put to the label expert.", and the reason. An expert response that stopped with a reply that is not empty uses the heading, then "The label expert's answer is incomplete." and the reason (the call's failure, else the expert's stop reason, else "No reason was given."), then the reply as a completed one is shown; for "How it ends" the question is not answered. Any other incomplete expert response uses the heading, then "The label expert did not answer this question." and the reason.
 
-Case status values never appear in the reply. If screening did not complete, the opening follows "How it ends", followed by the same case-action sentences and questions headed "Label question `<n>`".
+Case status values never appear in the reply. If screening did not complete, the opening follows "How it ends", followed by the same case-action sentences and questions headed "Label question `<n>`", each shown as above, an incomplete expert answer and its citations included, whether the run ends `stopped` or `failed`.
 
 ## How it fails
 

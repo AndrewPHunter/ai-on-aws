@@ -31,6 +31,7 @@ const response = (id: string, fields: Partial<DelegatedResponse>): DelegatedResp
 // The expert's reply as replyFor writes it: each paragraph ends with its citation's number.
 const expertSaid = (...quotes: string[]): DelegatedResponse =>
   response('expert', { reply: quotes.map((quote, n) => `${quote} [${n + 1}]`).join('\n\n'), citations: quotes.map(citation), label_answer: 'answered' });
+const expertStopped = (quote: string): DelegatedResponse => response('expert', { outcome: 'stopped', stop_reason: 'It was cut off twice.', reply: `${quote} [1]`, citations: [citation(quote)] });
 const intakeSaid = (messageId: string): DelegatedResponse =>
   response('intake-strands', { reply: 'INTAKE-REPLY', case_actions: [{ kind: 'case_opened', case_id: `C-${messageId}`, status: 'incomplete' }] });
 
@@ -157,17 +158,20 @@ test('orchestrator', async (t) => {
 
   await t.test('orchestrator 4. the reply is code\'s: no model text, each expert reply word for word with its numbers moved, a replaced question not shown', () => {
     assert.equal(twoRounds.response.reply.includes('MODEL-WROTE-THIS'), false, 'the model\'s text is in the reply');
-    const { reply } = replyWithCitations(result([put('q1', expertSaid('Alpha.', 'Beta.')), put('q2', expertSaid('Gamma.')), put('q3', expertSaid('Delta.')), put('q4', expertSaid('Epsilon.'), 'q3')]));
+    const inline = response('expert', { reply: 'Zeta [1] and eta [2], so theta [1][2].', citations: [citation('Zeta.'), citation('Eta.')], label_answer: 'answered' });
+    const { reply } = replyWithCitations(result([put('q1', expertSaid('Alpha.', 'Beta.')), put('q2', expertSaid('Gamma.')), put('q3', expertSaid('Delta.')), put('q4', expertSaid('Epsilon.'), 'q3'), put('q5', inline), put('q6', expertStopped('Iota.'))]));
     assert.ok(reply.includes('On your question 2:\n\nGamma. [3]'), 'a reply after another is not word for word with its number moved');
+    assert.ok(reply.includes('On your question 5:\n\nZeta [5] and eta [6], so theta [5][6].'), 'a number inside a paragraph or beside another is not moved');
+    assert.match(reply, /On your question 6:\n\n[^\n]* It was cut off twice\.\n\nIota\. \[7\]/, 'a stopped reply is not shown after its stop reason, its number moved');
     assert.equal(reply.includes('On your question 3') || reply.includes('Delta.'), false, 'a replaced question is shown');
     assert.deepEqual(['Model-named-medicine', 'Model-written question'].filter((text) => reply.includes(text)), [], 'text the model wrote for a question is in the reply');
   });
 
   await t.test('orchestrator 5. citations are the shown replies\', each number naming its own; case actions are the intake agent\'s; no label_answer', () => {
-    const { reply, citations } = replyWithCitations(result([put('q1', expertSaid('Alpha.', 'Beta.')), put('q2', expertSaid('Gamma.'))]));
+    const { reply, citations } = replyWithCitations(result([put('q1', expertSaid('Alpha.', 'Beta.')), put('q2', expertSaid('Gamma.')), put('q3', expertStopped('Iota.'))]));
     const named = [...reply.matchAll(/^(.*) \[(\d+)\]$/gm)].map((match) => [match[1], citations[Number(match[2]) - 1]?.quote]);
-    assert.deepEqual(named, [['Alpha.', 'Alpha.'], ['Beta.', 'Beta.'], ['Gamma.', 'Gamma.']]);
-    assert.equal(citations.length, 3);
+    assert.deepEqual(named, [['Alpha.', 'Alpha.'], ['Beta.', 'Beta.'], ['Gamma.', 'Gamma.'], ['Iota.', 'Iota.']]);
+    assert.equal(citations.length, 4);
     assert.deepEqual(twoRounds.response.case_actions, intakeSaid(twoRounds.inbound.id).case_actions);
     assert.equal('label_answer' in twoRounds.response, false);
   });

@@ -150,8 +150,10 @@ function caseActionSentences(run: RunResult): string[] {
 // is the only one shown and "On your question 2:" (for q2) otherwise; and "Medical Information" when the run
 // completed. Otherwise it begins as the ending's row says, with the same case-action sentences and each question
 // headed "Label question 2". Under each heading, the expert's reply word for word with its citation numbers moved by
-// the number of citations before it, or a plain sentence when it was not put or not answered. Nothing the
-// orchestrator's model wrote is in it: a question as it was put is in the run's steps only.
+// the number of citations before it; when the expert's run stopped with a reply, a sentence that the answer is
+// incomplete and why, then that reply in the same way; or a plain sentence when it was not put or not answered. A
+// question whose expert run stopped is not answered, even with a reply shown. Nothing the orchestrator's model wrote
+// is in it: a question as it was put is in the run's steps only.
 export function replyWithCitations(run: RunResult): { reply: string; citations: Citation[] } {
   const ending = howItEnds(run);
   const toSender = screeningCompleted(run.screening);
@@ -183,6 +185,12 @@ export function replyWithCitations(run: RunResult): { reply: string; citations: 
     const response = question.call?.response;
     if (response !== undefined && response !== null && response.outcome === 'completed') {
       parts.push(`${heading}\n\n${withCitationsMovedBy(response.reply, citations.length)}`);
+      citations.push(...response.citations);
+      continue;
+    }
+    if (response !== undefined && response !== null && response.outcome === 'stopped' && response.reply.trim() !== '') {
+      const reason = question.call?.failure ?? response.stop_reason ?? 'No reason was given.';
+      parts.push(`${heading}\n\nThe label expert's answer is incomplete. ${reason}\n\n${withCitationsMovedBy(response.reply, citations.length)}`);
       citations.push(...response.citations);
       continue;
     }
