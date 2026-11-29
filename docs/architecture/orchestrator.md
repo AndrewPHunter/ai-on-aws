@@ -24,7 +24,7 @@ Each sub-agent owns a distinct result:
 | Agent | Does | Does not |
 |---|---|---|
 | Intake | Records an adverse event as a case, once per message, even when the message is mainly a question | Answer any question |
-| Label expert | Answers from one approved label, every statement checked in code against cited passages | Record anything; it declines a bare adverse event report |
+| Label expert | Answers from one approved label in prose, citing the passages it was shown | Record anything; it declines a bare adverse event report |
 
 ## Constraints
 
@@ -38,7 +38,7 @@ Each sub-agent owns a distinct result:
 
 ## One message
 
-Screening and label questions run in parallel. Strands runs the model's question loop; the model reads the expert's results and may ask a second round. Code combines the case actions and expert replies, preserving the checked answer text and renumbering its citations.
+Screening and label questions run in parallel. Strands runs the model's question loop; the model reads the expert's results and may ask a second round. Code combines the case actions and expert replies, keeping each expert reply word for word and renumbering its citations.
 
 ```mermaid
 sequenceDiagram
@@ -79,7 +79,7 @@ sequenceDiagram
 | Whether a question is sent | Code | Validates the arguments, replacement id, numbers, question count and remaining time; see the admission rules below |
 | What the model reads back | Code | For each question: the expert's label answer, or that it did not complete, its stop reason and its reply |
 | The answer to a label question | The label expert | Unchanged |
-| The reply | Code | Fixed sentences and the expert's checked replies. The orchestrator model's text, including its questions, appears only in the steps |
+| The reply | Code | Fixed sentences and the expert's replies. The orchestrator model's text, including its questions, appears only in the steps |
 | How the run ends | Code | The table under "How it ends" |
 
 A question is sent only when all admission rules pass:

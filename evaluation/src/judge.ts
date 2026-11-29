@@ -32,7 +32,7 @@ export const JUDGE_CONCURRENCY = 4;
 
 export type JudgeRequest = { instructions: string; question: string; reference: string; reply: string };
 
-// The citation markers the expert writes after each statement: " [1]", " [2]".
+// The citation numbers inside the expert's reply, with the spaces or tabs before each: " [1]", "[2]", " [1][3]".
 export const withoutCitationMarkers = (reply: string): string => reply.replace(/[ \t]*\[\d+\]/g, '').trim();
 
 export function judgeRequest(rubric: RubricName, question: Question, reply: string): JudgeRequest {

@@ -1,24 +1,30 @@
 // The label expert, on Strands.
 //
 // It answers a question about a medicine only from the text of that medicine's label, as the retrieval service
-// returns it. Strands owns the loop: it sends the conversation and four tools to the model, runs the tools one at
-// a time and stops. This file's code owns everything a reply is made of:
+// returns it. Strands owns the loop: it sends the conversation and three tools to the model, runs the tools one
+// at a time and stops when the model ends a turn with no tool call. This file's code owns how the run ends:
 //
 //   - find_labels and search_label call the retrieval service with the token the agent got for it by exchanging
 //     the caller's, once, before connecting (../tools/tool-token.ts). A search is not made on a label find_labels
 //     did not return in this run, or after the run's searches are used up. Each passage is given a short handle
 //     (P1, P2, ...), and passages are shown whole while they fit the reading allowance.
-//   - answer and cannot_answer are checked in code (checks.ts). An accepted one ends the run through a cancel
-//     signal this file owns, so the model is not asked again. A refused one is told to the model, up to the
-//     number of corrections allowed; one more ends the run.
+//   - The answer is the model's final text: a turn that ends normally with text and no tool call. A marker naming
+//     a passage shown in this run becomes that passage's citation number; a marker naming any other handle is
+//     removed, and so are the spaces or tabs before a run of markers that keeps no handle; the result is trimmed
+//     (checks.ts). The passages named become the citations. Nothing else in it is changed, added or withheld. A
+//     text that holds only markers naming no shown passage is not an answer: the run stops with no reply.
+//   - cannot_answer is checked in code (checks.ts). An accepted one ends the run through a cancel signal this
+//     file owns, so the model is not asked again; its reply is code's sentence. A refused one is told to the
+//     model, which may call it again or answer; the turn limit bounds how often.
 //   - A search that could not be made ends the run. It is never told to the model, which would read it as
 //     "nothing found", and it is never repeated.
 //   - A turn that used up its output allowance is asked again once, with thinking off, by setting retry in the
-//     AfterModelCall hook, whatever it had written.
+//     AfterModelCall hook, whatever it had written. A second cut-off ends the run stopped, with the text of that
+//     turn, markers rewritten as for an answer, as its reply.
 //   - The turn limit is Strands' own (limits.turns). The time limit is the same cancel signal.
 //
-// The reply is written by code: each accepted statement and its citation, or a sentence for each way of not
-// answering. Text the model writes outside an accepted statement stays in its model step.
+// Text the model writes in a turn that also calls a tool, or in a turn that ends in any other way, stays in its
+// model step and is never part of the reply.
 //
 // Strands settings as the intake agent's, for the same reasons: tools one at a time (two calls in one turn must
 // see each other's effect, such as a search on a label found in the same turn), nothing printed (a message can
@@ -47,14 +53,14 @@ import type { TokenExchange } from '../../../shared/token-exchange.ts';
 import type { AgentIdentity } from '../contract/server.ts';
 import { MODEL_UNREACHABLE, modelAnsweredWithStatus, modelDidNotAnswerWithin } from '../model/served.ts';
 import type { ModelSettings } from '../model/served.ts';
-import { completed, failed, stopped, stoppedAtTimeLimit, stoppedAtTurnLimit } from '../run/endings.ts';
+import { completed, failed, stopped, stoppedAtTimeLimit, stoppedAtTurnLimit, stoppedWithoutReply } from '../run/endings.ts';
 import type { EndableRun } from '../run/endings.ts';
 import type { Limits } from '../run/limits.ts';
 import { startRunState } from '../run/state.ts';
 import { recordError, recordNotCalled } from '../run/steps.ts';
 import { KNOWLEDGE, toolToken } from '../tools/tool-token.ts';
-import { ANSWER_CORRECTION_CLOSING, checkAnswer, checkCannotAnswer, replyFor } from './checks.ts';
-import type { CheckedStatement, ShownPassage } from './checks.ts';
+import { checkCannotAnswer, citedReply } from './checks.ts';
+import type { ShownPassage } from './checks.ts';
 import { SYSTEM_PROMPT, userTurn } from './prompt.ts';
 import {
   RETRIEVAL_LACKS_TOOLS,
@@ -83,17 +89,15 @@ export type ExpertDeps = {
 
 type ListedTool = Awaited<ReturnType<McpClient['listTools']>>[number];
 
-
-export function answerNotPassed(corrections: number): string {
-  return `The answer did not pass the checks after ${corrections} corrections, and was not returned.`;
+export function endedOtherwise(finishReason: string): string {
+  return `The model ended its turn (${finishReason}) with text and no tool call, and what it wrote was not returned.`;
 }
 
-export function endedWithoutFinalTool(finishReason: string): string {
-  return `The model ended its turn (${finishReason}) without calling answer or cannot_answer, and what it wrote was not returned.`;
-}
+export const ONLY_UNSHOWN_HANDLES =
+  "The model's reply held only handles of passages it was not shown, so nothing was returned.";
 
 export const CUT_OFF_AGAIN =
-  'The model reached its output allowance again after being asked once more with thinking off, and nothing it wrote was returned.';
+  'The model reached its output allowance again after being asked once more with thinking off, and the reply is cut off where it stopped.';
 
 // A passage the run has seen: its handle, what a citation of it carries, and whether the model was shown it.
 type SeenPassage = { passage: ShownPassage; part: string; type: string; shown: boolean };
@@ -112,11 +116,9 @@ type ExpertRun = EndableRun & {
   handles: Map<string, string>;
   seen: Map<string, SeenPassage>;
   allowanceLeft: number;
-  refusedAnswers: number;
   // Set when a tool found the run's time used up before it called anything.
   timeUp: boolean;
-  // How the run ends, once code has decided it: an accepted final tool, a failed search, or an answer that did
-  // not pass after the corrections allowed.
+  // How the run ends, once a tool has decided it: an accepted cannot_answer, or a failed search.
   ending?: InvocationResponse;
 };
 
@@ -133,7 +135,6 @@ function startRun(deps: ExpertDeps): ExpertRun {
     handles: new Map(),
     seen: new Map(),
     allowanceLeft: deps.settings.search.readingAllowance,
-    refusedAnswers: 0,
     timeUp: false,
   };
 }
@@ -143,6 +144,21 @@ function startRun(deps: ExpertDeps): ExpertRun {
 function answeredWith(run: ExpertRun, reply: string, labelAnswer: LabelAnswer, citations: Citation[]): InvocationResponse {
   run.citations = citations;
   return { ...completed(run, reply), label_answer: labelAnswer };
+}
+
+// The passages shown in this run, by handle: the only ones a marker can name.
+function shownPassages(run: ExpertRun): Map<string, ShownPassage> {
+  const shown = new Map<string, ShownPassage>();
+  for (const [handle, seen] of run.seen) if (seen.shown) shown.set(handle, seen.passage);
+  return shown;
+}
+
+// A turn cut off at the output allowance a second time: stopped, with what that turn wrote as the reply, its
+// markers rewritten, and the passages it names as the citations. No label answer.
+function cutOffAgain(run: ExpertRun, written: string): InvocationResponse {
+  const { reply, citations } = citedReply(written, shownPassages(run));
+  run.citations = citations;
+  return { ...stopped(run, CUT_OFF_AGAIN), reply };
 }
 
 // ---------- Helpers ----------
@@ -300,19 +316,11 @@ abstract class ExpertTool extends Tool {
     return this.end(failed(this.session.run, reason));
   }
 
-  // A final answer that was not accepted. Recorded; told to the model while corrections remain. One more than
-  // that ends the run stopped, with nothing returned. A refused answer and a refused cannot_answer count alike.
-  // The closing line says what to do next: for answer, send the whole answer again; for cannot_answer, choose again.
-  protected refuseFinal(input: unknown, problems: readonly string[], closing: string): Told {
-    const { run } = this.session;
-    run.refusedAnswers++;
-    recordNotCalled(run, this.name, input, { error: 'answer_not_accepted', problems });
-    const { maxCorrections } = run.settings.answer;
-    if (run.refusedAnswers > maxCorrections) {
-      return this.end(stopped(run, answerNotPassed(maxCorrections)));
-    }
+  // A cannot_answer that was not accepted: recorded, and told to the model with what to do next. The run goes on.
+  protected refuseFinal(input: unknown, problems: readonly string[]): Told {
+    recordNotCalled(this.session.run, this.name, input, { error: 'answer_not_accepted', problems });
     const list = problems.map((problem) => `- ${problem}`).join('\n');
-    return { text: `Not accepted:\n${list}\n${closing}`, error: true };
+    return { text: `Not accepted:\n${list}\nWrite the answer as your reply, or call cannot_answer with another reason.`, error: true };
   }
 }
 
@@ -370,7 +378,7 @@ class SearchLabelTool extends ExpertTool {
     const { maxSearches } = session.run.settings.search;
     this.description =
       'Search the text of one label for passages about the question, best first. Give a set id that find_labels ' +
-      'returned and plain words to look for. Each passage is shown with a handle, such as P1, for answer to cite. ' +
+      'returned and plain words to look for. Each passage is shown with a handle, such as P1, for your answer to cite. ' +
       `At most ${maxSearches} searches in a run.`;
     this.toolSpec = {
       name: this.name,
@@ -505,55 +513,6 @@ class SearchLabelTool extends ExpertTool {
   }
 }
 
-class AnswerTool extends ExpertTool {
-  name = 'answer';
-  description: string;
-  toolSpec: ToolSpec;
-
-  constructor(session: Session) {
-    super(session);
-    const { maxStatements, quoteMinCharacters, quoteMaxCharacters } = session.run.settings.answer;
-    this.description =
-      'Answer the question from the passages shown. Each statement cites the handles of the passages that support ' +
-      `it and carries a quote of ${quoteMinCharacters} to ${quoteMaxCharacters} characters copied word for word from ` +
-      `one of them. At most ${maxStatements} statements. The answer is checked against the passages before it is returned.`;
-    this.toolSpec = {
-      name: this.name,
-      description: this.description,
-      inputSchema: {
-        type: 'object',
-        properties: {
-          statements: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                text: { type: 'string', description: 'One statement of the answer.' },
-                passages: { type: 'array', items: { type: 'string' }, description: 'The handles of the passages it relies on, such as P1.' },
-                quote: { type: 'string', description: 'One continuous span copied word for word from one cited passage.' },
-              },
-              required: ['text', 'passages', 'quote'],
-            },
-          },
-        },
-        required: ['statements'],
-      },
-    };
-  }
-
-  protected handle(input: unknown): Promise<Told> {
-    const { run } = this.session;
-    const shown = new Map<string, ShownPassage>();
-    for (const [handle, seen] of run.seen) if (seen.shown) shown.set(handle, seen.passage);
-    const verdict = checkAnswer(input, shown, run.settings.answer);
-    if (!verdict.accepted) {
-      return Promise.resolve(this.refuseFinal(input, verdict.problems, ANSWER_CORRECTION_CLOSING));
-    }
-    const citations = verdict.statements.map(citationOf);
-    return Promise.resolve(this.end(answeredWith(run, replyFor(verdict.statements), 'answered', citations)));
-  }
-}
-
 class CannotAnswerTool extends ExpertTool {
   name = 'cannot_answer';
   description =
@@ -580,24 +539,10 @@ class CannotAnswerTool extends ExpertTool {
       }),
     });
     if (!verdict.accepted) {
-      return Promise.resolve(this.refuseFinal(input, [verdict.problem], 'Call answer or cannot_answer again.'));
+      return Promise.resolve(this.refuseFinal(input, [verdict.problem]));
     }
     return Promise.resolve(this.end(answeredWith(run, verdict.reply, verdict.reason, [])));
   }
-}
-
-function citationOf(statement: CheckedStatement): Citation {
-  const { foundIn } = statement;
-  return {
-    drug: foundIn.names.join(', '),
-    section: foundIn.section,
-    quote: statement.quote,
-    set_id: foundIn.setId,
-    version: foundIn.version,
-    effective_date: foundIn.effectiveDate,
-    source: foundIn.source,
-    passage: foundIn.passageId,
-  };
 }
 
 // ---------- One message ----------
@@ -656,7 +601,7 @@ async function converse(run: ExpertRun, deps: ExpertDeps, session: Session, mess
 
   const agent = new Agent({
     model,
-    tools: [new FindLabelsTool(session), new SearchLabelTool(session), new AnswerTool(session), new CannotAnswerTool(session)],
+    tools: [new FindLabelsTool(session), new SearchLabelTool(session), new CannotAnswerTool(session)],
     systemPrompt: SYSTEM_PROMPT,
     toolExecutor: 'sequential',
     conversationManager: new NullConversationManager(),
@@ -666,7 +611,8 @@ async function converse(run: ExpertRun, deps: ExpertDeps, session: Session, mess
   const timer = AbortSignal.timeout(Math.max(1, run.deadline.remainingMs()));
   let timeLimitReached = false;
   let modelFailed: string | undefined;
-  let ranOutOfOutput = false;
+  // The text of a turn cut off at the output allowance a second time, once there has been one.
+  let cutOffAgainText: string | undefined;
   let thinking = true;
   let turnStarted = run.now();
   let turnAllowanceMs = limits.modelMs;
@@ -716,7 +662,7 @@ async function converse(run: ExpertRun, deps: ExpertDeps, session: Session, mess
           event.retry = true;
           return;
         }
-        ranOutOfOutput = true;
+        cutOffAgainText = written;
         return;
       }
       modelFailed = modelFailure(event.error, limits.modelMs);
@@ -778,8 +724,8 @@ async function converse(run: ExpertRun, deps: ExpertDeps, session: Session, mess
   if (timeLimitReached || run.timeUp || timer.aborted) {
     return stoppedAtTimeLimit(run);
   }
-  if (ranOutOfOutput) {
-    return stopped(run, CUT_OFF_AGAIN);
+  if (cutOffAgainText !== undefined) {
+    return cutOffAgain(run, cutOffAgainText);
   }
   if (result === undefined) {
     const reason = `Strands stopped the run with ${threw instanceof Error ? threw.name : 'an error'}.`;
@@ -789,5 +735,18 @@ async function converse(run: ExpertRun, deps: ExpertDeps, session: Session, mess
   if (result.stopReason === 'limitTurns') {
     return stoppedAtTurnLimit(run);
   }
-  return stopped(run, endedWithoutFinalTool(result.stopReason));
+  // The loop ended on a turn with no tool call: Strands ends it on any turn whose stop reason is not toolUse, and
+  // gives that turn as lastMessage. Its text is the answer only when the turn ended normally.
+  const written = textOf(result.lastMessage).trim();
+  if (written === '') {
+    return stoppedWithoutReply(run, result.stopReason);
+  }
+  if (result.stopReason !== 'endTurn') {
+    return stopped(run, endedOtherwise(result.stopReason));
+  }
+  const { reply, citations } = citedReply(written, shownPassages(run));
+  if (reply === '') {
+    return stopped(run, ONLY_UNSHOWN_HANDLES);
+  }
+  return answeredWith(run, reply, 'answered', citations);
 }

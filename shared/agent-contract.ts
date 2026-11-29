@@ -100,6 +100,8 @@ export const citationSchema = z.object({
   // The label's names.
   drug: z.string(),
   section: z.string(),
+  // Text of the cited passage, as the agent copied it from the retrieval service's answer. For the label expert,
+  // the whole passage; responses stored earlier carry a shorter span of it.
   quote: z.string(),
   set_id: z.string(),
   version: z.number().int().min(1),

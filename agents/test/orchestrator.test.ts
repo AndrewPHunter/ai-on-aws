@@ -28,7 +28,7 @@ const citation = (quote: string): Citation => ({
 const response = (id: string, fields: Partial<DelegatedResponse>): DelegatedResponse => ({
   agent: { id, implementation: 'Strands' }, outcome: 'completed', stop_reason: null, reply: '', citations: [], case_actions: [], steps: [], ...fields,
 });
-// The expert's reply as replyFor writes it: each paragraph ends with its citation's number.
+// The expert's reply in this fixture: its citation numbers end its paragraphs, one to each.
 const expertSaid = (...quotes: string[]): DelegatedResponse =>
   response('expert', { reply: quotes.map((quote, n) => `${quote} [${n + 1}]`).join('\n\n'), citations: quotes.map(citation), label_answer: 'answered' });
 const expertStopped = (quote: string): DelegatedResponse => response('expert', { outcome: 'stopped', stop_reason: 'It was cut off twice.', reply: `${quote} [1]`, citations: [citation(quote)] });

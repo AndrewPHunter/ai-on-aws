@@ -10,7 +10,7 @@ Every command on this page is run from the root of the repository.
 |---|---|
 | Intake, hand-written loop | Notices an adverse event in a message and records it in the [case system](../tools/case-system/README.md). Does not answer clinical questions. |
 | Intake, on Strands | The same agent with the loop left to the Strands SDK, for comparison |
-| Label expert, on Strands | Answers a question about a medicine from its approved label, with the passages it relied on; every statement is checked in code against the passage it cites. Records nothing. |
+| Label expert, on Strands | Answers a question about a medicine from its approved label, in prose, with the passages it cites; code rewrites the passage handles in its answer into citation numbers. Records nothing. |
 | Orchestrator, on Strands | Has every message screened for an adverse event by the intake agent on Strands, and the label questions in it answered by the label expert, each called over the agent contract; writes its reply in code from their answers |
 
 ## Run it
