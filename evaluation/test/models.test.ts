@@ -16,7 +16,7 @@ import type { Question } from '../src/benchmark.ts';
 import type { CallRecord } from '../src/run.ts';
 import { callAdapter, describeAdapter, folder, question, record, requests, response } from './support.ts';
 
-const SCHEMA: Record<RubricName, string> = { completeness: 'judge/verdict.schema.json', 'answers-question': 'judge/answers-question.schema.json' };
+const SCHEMA: Record<RubricName, string> = { completeness: 'judge/verdict.schema.json', 'answers-question': 'judge/answers-question.schema.json', declines: 'judge/declines.schema.json' };
 
 // What judge.sh does for one rubric: prepare, call the adapter for each request, collect.
 async function judge(runDir: string, rubric: RubricName, questions: Question[], records: CallRecord[], log: string) {

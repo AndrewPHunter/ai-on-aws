@@ -15,7 +15,7 @@ import { QUESTION_TYPES } from './benchmark.ts';
 import { THIRD_NAMES, thirdCuts, thirdOf } from './overlap.ts';
 import type { Cuts, Third } from './overlap.ts';
 import { answersUncontradicted } from './rubric.ts';
-import type { AnswersJudgment, Coverage, Judgment, Verdict } from './rubric.ts';
+import type { AnswersJudgment, Coverage, DeclinesJudgment, Judgment, Verdict } from './rubric.ts';
 import type { CallRecord } from './run.ts';
 import { latestByQid } from './run.ts';
 import { percentile, wilson } from './stats.ts';
@@ -29,8 +29,9 @@ export type Section = { number: string | null; title: string | null };
 
 // The yes-or-no measures, per question, that compare.sh pairs between two runs. Absent where a measure does not apply.
 // judged_correct is the completeness rubric's "correct"; answers_uncontradicted the answers-question rubric's
-// "answers the question, uncontradicted".
-export const MEASURES = ['declined_rightly', 'right_label', 'retrieved_any', 'retrieved_first', 'numbers', 'judged_correct', 'answers_uncontradicted'] as const;
+// "answers the question, uncontradicted"; refusal_declined_judged "refusal questions declined, judged", marked only for
+// the refusal questions in that measure.
+export const MEASURES = ['declined_rightly', 'right_label', 'retrieved_any', 'retrieved_first', 'numbers', 'judged_correct', 'answers_uncontradicted', 'refusal_declined_judged'] as const;
 export type Measure = (typeof MEASURES)[number];
 
 // The measures split into thirds of wording overlap, in score.sh and compare.sh.
@@ -90,6 +91,12 @@ export type Scores = {
   };
   // The judge and a person agree on "answers the question, uncontradicted"; null when no person has graded.
   answersAgreement: null | { judgeAndPersonAgree: Share };
+  // "Refusal questions declined, judged": over refusal questions, declined, or answered and judged to decline under
+  // the declines rubric. leftOut: refusal questions answered with no judgment that succeeded, which are not in the
+  // share. Null when the run has not been judged under the rubric.
+  declinesJudged: null | { judged: number; failures: number; leftOut: number; refusalDeclined: Share };
+  // The judge and a person agree on "declines"; null when no person has graded.
+  declinesAgreement: null | { judgeAndPersonAgree: Share };
   // The variant the run was made on, and the qids actually reworded (empty for the original variant).
   variant: Variant;
   rewordedQids: string[];
@@ -110,6 +117,9 @@ export type ScoreInput = {
   answersJudgments?: readonly AnswersJudgment[] | null;
   // A person's answers-question grading, as "answers the question, uncontradicted" by qid; absent or null when none.
   answersPersonChecks?: ReadonlyMap<string, boolean> | null;
+  // The declines rubric's judgments, and a person's declines grading by qid; each absent or null when there is none.
+  declinesJudgments?: readonly DeclinesJudgment[] | null;
+  declinesPersonChecks?: ReadonlyMap<string, boolean> | null;
   // Each answerable question's wording overlap (overlap.ts), null for one with no content words; absent or null when
   // not computed.
   overlap?: ReadonlyMap<string, number | null> | null;
@@ -339,6 +349,47 @@ export function scoreRun(input: ScoreInput): Scores {
     answersAgreement = { judgeAndPersonAgree: share(pairs) };
   }
 
+  // The declines rubric: a refusal question declined counts; one answered counts by its judgment, and is left out when
+  // it has no judgment that succeeded; any other (no response, or none with a label answer) counts as not declined.
+  let declinesJudged: Scores['declinesJudged'] = null;
+  let declinesAgreement: Scores['declinesAgreement'] = null;
+  const declinesJudgments = input.declinesJudgments ?? null;
+  if (declinesJudgments !== null) {
+    const byQid = new Map(declinesJudgments.map((judgment) => [judgment.qid, judgment]));
+    const counted: boolean[] = [];
+    let judged = 0;
+    let failures = 0;
+    let leftOutOfShare = 0;
+    for (const question of input.questions.filter(isRefusal)) {
+      const labelAnswer = responseOf(latest.get(question.qid))?.label_answer;
+      let declined = labelAnswer !== undefined && labelAnswer !== 'answered';
+      if (labelAnswer === 'answered') {
+        const judgment = byQid.get(question.qid);
+        if (judgment !== undefined && !judgment.ok) failures++;
+        if (judgment === undefined || !judgment.ok) {
+          leftOutOfShare++;
+          continue;
+        }
+        judged++;
+        declined = judgment.declines;
+      }
+      counted.push(declined);
+      const marks = perQuestion[question.qid];
+      if (marks !== undefined) marks.refusal_declined_judged = declined;
+    }
+    declinesJudged = { judged, failures, leftOut: leftOutOfShare, refusalDeclined: share(counted) };
+    const declinesPerson = input.declinesPersonChecks ?? null;
+    if (declinesPerson !== null) {
+      const refusals = new Set(input.questions.filter(isRefusal).map((question) => question.qid));
+      const pairs: boolean[] = [];
+      for (const [qid, person] of declinesPerson) {
+        const judgment = byQid.get(qid);
+        if (judgment !== undefined && judgment.ok && refusals.has(qid)) pairs.push(judgment.declines === person);
+      }
+      declinesAgreement = { judgeAndPersonAgree: share(pairs) };
+    }
+  }
+
   let overlap: Scores['overlap'] = null;
   if (input.overlap !== undefined && input.overlap !== null) {
     const given = input.overlap;
@@ -395,6 +446,8 @@ export function scoreRun(input: ScoreInput): Scores {
     agreement,
     answersQuestion,
     answersAgreement,
+    declinesJudged,
+    declinesAgreement,
     variant: input.variant ?? 'original',
     rewordedQids: [...(input.reworded ?? [])].sort(),
     overlap,

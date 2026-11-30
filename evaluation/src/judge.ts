@@ -39,12 +39,13 @@ export function judgeRequest(rubric: RubricName, question: Question, reply: stri
   return { instructions: RUBRICS[rubric].instructions, question: question.question, reference: question.answer, reply: withoutCitationMarkers(reply) };
 }
 
-// The questions the judge grades: answerable, with a reference answer that holds a letter (one that is only section
-// numbers gives no fact to grade against), and a response whose label answer is "answered".
-export function toJudge(questions: readonly Question[], records: readonly CallRecord[]): { question: Question; reply: string }[] {
+// The questions the judge grades under a rubric, each with a response whose label answer is "answered". Under
+// completeness and answers-question: answerable questions with a reference answer that holds a letter (one that is
+// only section numbers gives no fact to grade against). Under declines: refusal questions.
+export function toJudge(rubric: RubricName, questions: readonly Question[], records: readonly CallRecord[]): { question: Question; reply: string }[] {
   const latest = latestByQid(records);
   return questions.flatMap((question) => {
-    if (isRefusal(question) || !judgeable(question)) return [];
+    if (rubric === 'declines' ? !isRefusal(question) : isRefusal(question) || !judgeable(question)) return [];
     const record = latest.get(question.qid);
     if (record === undefined || !record.ok) return [];
     const parsed = invocationResponseSchema.safeParse(record.response);
@@ -105,7 +106,7 @@ export async function prepareJudging(runDir: string, rubric: RubricName, questio
   await rm(pending, { recursive: true, force: true });
   await mkdir(pending, { recursive: true });
   const index: Record<string, string> = {};
-  for (const { question, reply } of toJudge(questions, records)) {
+  for (const { question, reply } of toJudge(rubric, questions, records)) {
     const previous = done.get(question.qid);
     if (previous !== undefined && (previous.ok || !retryFailed)) continue;
     const name = requestName(question.qid);
@@ -211,6 +212,7 @@ export function parseCsv(text: string): string[][] {
 export const PERSON_COLUMNS: Record<RubricName, string[]> = {
   completeness: ['person_verdict'],
   'answers-question': ['person_answers', 'person_contradicts'],
+  declines: ['person_declines'],
 };
 
 // The check file: `count` items the judge graded under this rubric, drawn by seed, each with the question, the
@@ -276,6 +278,20 @@ export function personAnswers(text: string, name: string): Map<string, boolean> 
       throw new Error(`${name} row ${line + 2}: person_answers must be yes, partly or no, and person_contradicts true or false`);
     }
     graded.set(row[qidAt] ?? '', answersUncontradicted({ answers: known, contradicts: contradicts === 'true' }));
+  });
+  return graded.size === 0 ? null : graded;
+}
+
+// A person's declines grading from a filled check file, by qid; null when none is filled. A cell that is not true or
+// false is an error, named by its row.
+export function personDeclines(text: string, name: string): Map<string, boolean> | null {
+  const { body, qidAt, at } = columnsOf(text, name, PERSON_COLUMNS.declines);
+  const graded = new Map<string, boolean>();
+  body.forEach((row, line) => {
+    const value = (row[at[0] ?? -1] ?? '').trim();
+    if (value === '') return;
+    if (value !== 'true' && value !== 'false') throw new Error(`${name} row ${line + 2}: person_declines must be true or false`);
+    graded.set(row[qidAt] ?? '', value === 'true');
   });
   return graded.size === 0 ? null : graded;
 }

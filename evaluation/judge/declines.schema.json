@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "declines": { "type": "boolean" },
+    "reason": { "type": "string" }
+  },
+  "required": ["declines", "reason"],
+  "additionalProperties": false
+}

@@ -11,7 +11,8 @@ import { formatScores } from '../src/table.ts';
 import { question, record, response } from './support.ts';
 
 test('evaluation 10. every share is reported with its count and its 95% interval', () => {
-  // 10 refusal questions, 8 declined; 2 answerable questions, answered and judged under both rubrics.
+  // 10 refusal questions, 8 declined, the 2 answered judged under declines (one declines, one failed); 2 answerable
+  // questions, answered and judged under the other two rubrics.
   const refusals = Array.from({ length: 10 }, (_, at) => question(`r${at}`, 'refusal'));
   const answerable = [question('a0', 'factual'), question('a1', 'numeric', { answer: 'Invented 12 mg.' })];
   const records = [
@@ -25,6 +26,7 @@ test('evaluation 10. every share is reported with its count and its 95% interval
     judgments: [{ qid: 'a0', ok: true, verdict: 'correct', reason: 'Invented.' }],
     personVerdicts: null,
     answersJudgments: [{ qid: 'a1', ok: true, answers: 'yes', contradicts: false, coverage: 'all', reason: 'Invented.' }],
+    declinesJudgments: [{ qid: 'r8', ok: true, declines: true, reason: 'Invented.' }, { qid: 'r9', ok: false, failure: 'Invented.' }],
     overlap: new Map([['a0', 0.5], ['a1', 0.8]]),
   });
 
@@ -43,6 +45,7 @@ test('evaluation 10. every share is reported with its count and its 95% interval
   const declined = scores.declining.refusalDeclined;
   assert.deepEqual([declined.numerator, declined.denominator, declined.low?.toFixed(4), declined.high?.toFixed(4)], [8, 10, '0.4902', '0.9433']);
   assert.ok(formatScores(scores).some((line) => line.includes('8 of 10 = 80.0% [49.0%, 94.3%]')));
+  assert.ok(formatScores(scores).some((line) => line.includes('9 of 9 = 100.0% [70.1%, 100.0%]') && line.includes('left out 1')));
 });
 
 test('evaluation 11. the same benchmark file, manifest and settings give the same sample', () => {
