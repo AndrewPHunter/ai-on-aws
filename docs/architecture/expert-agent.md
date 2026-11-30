@@ -1,6 +1,6 @@
 # Label expert, on Strands
 
-The label expert answers questions about a medicine from its approved label, supplied by the [retrieval service](knowledge.md#search-and-retrieval). The model selects passages and writes the answer in its own words. The prompt asks it to end each sentence it takes from the label with the handle of the passage it comes from; code does not check that it does. Code rewrites the handles it writes into citation numbers and attaches the passages they name. Code does not check what the answer says against those passages.
+The label expert answers questions about a medicine from its approved label, supplied by the [retrieval service](knowledge.md#search-and-retrieval). The model selects passages and writes the answer in its own words. The prompt asks it to end each sentence it takes from the label with the handle of the passage it comes from; code does not check that it does. When a message also asks for something that is not about what a label says, the prompt tells the model to leave that part undone, answer only the label question, and say in one sentence that it answers only questions about drug labels; code does not check that it does. Code rewrites the handles it writes into citation numbers and attaches the passages they name. Code does not check what the answer says against those passages.
 
 The agent makes no case changes and has two retrieval tools: `find_labels` and `search_label`. For startup instructions, see [agents/README.md](../../agents/README.md).
 
