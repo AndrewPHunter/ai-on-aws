@@ -14,7 +14,7 @@ The orchestrator shares the other agents' contract and startup (`run/serve.ts`).
 | Screening | Sending the message to the intake agent, which decides whether it reports an adverse event and records it |
 | Label question | One question about one medicine, written by the orchestrator's model, put to the label expert as a message of its own |
 | Round | The label questions the model asks in one turn. They are put at the same time |
-| Replaces | A question may name an earlier question it replaces. The reply then shows the later one |
+| Replaces | A question may name an earlier question it replaces. The earlier one is taken over once the later one is put and answered, or is put and itself taken over, and the reply then does not show it. A replacement that was put and is neither answered nor taken over is not shown and takes nothing over. A question that names one it replaces but was not put is shown like every question not put |
 | Delegation | One call to a sub-agent, recorded as a `delegation` step with what was sent and what came back |
 
 ## Delegated responsibilities
@@ -126,9 +126,9 @@ The expert accepts `agents:expert` or `agents:expert:delegated`. Desk staff use 
 1. Code sends every accepted message to intake once, unchanged and under its original id, regardless of model behaviour or failure. A failed intake token exchange prevents the call and counts as a screening failure (invariant 7).
 2. A label question reaches the expert only with valid medicine and question text, a valid replacement id if supplied, numbers drawn from the message, room within two questions per round and two rounds, and enough time for the call. Rejections are reported to the model and named in the reply. Each accepted question makes one call, without retry.
 3. For each question, the model receives the expert's label answer or incomplete status, stop reason and reply. It receives no other run data, including the intake result.
-4. The reply is written by code. No text from the orchestrator's model is in it, and each expert reply shown is word for word, except that every citation number in it is moved to its place in the combined list. An expert reply from a run that stopped is shown too, after a sentence saying it is incomplete and why. A question that was replaced is not shown.
+4. The reply is written by code. No text from the orchestrator's model is in it, and each expert reply shown is word for word, except that every citation number in it is moved to its place in the combined list. An expert reply from a run that stopped is shown too, after a sentence saying it is incomplete and why. A question taken over is not shown, nor a replacement that was put and is neither answered nor taken over.
 5. Citations are those of the expert replies shown, in that order, so that each number in the reply names its own citation. Case actions are the intake agent's. `label_answer` is absent.
-6. A run ends `completed` only when screening completed and every question asked was answered, or replaced by one that was. Each other ending is the row of "How it ends" that describes it.
+6. A run ends `completed` only when screening completed, the model's loop finished and every question shown was answered. Each other ending is the row of "How it ends" that describes it.
 7. Each sub-agent receives a token exchanged for its audience and scope, never the orchestrator's inbound token. A failed exchange fails that call.
 8. Every sub-agent call produces a `delegation` step containing the request and the whole response, or the reason no response was obtained.
 9. Whatever goes wrong, a run ends with an outcome inside the contract, within 280 s and after at most three model turns.
@@ -138,8 +138,8 @@ The expert accepts `agents:expert` or `agents:expert:delegated`. Desk staff use 
 
 | Screening | Label questions | Outcome | `stop_reason` | Reply begins |
 |---|---|---|---|---|
-| Completed | None asked, or every question (or its replacement) answered | `completed` | none | "Thank you for your message.", then the results |
-| Completed | One not put, one neither answered nor replaced, or the model's loop failed | `stopped` | `label_question_unanswered` | "Thank you for your message.", then "A question in this message was not answered", then what was obtained |
+| Completed | None asked, or every question shown answered | `completed` | none | "Thank you for your message.", then the results |
+| Completed | One not put, one shown and not answered, or the model's loop failed | `stopped` | `label_question_unanswered` | "Thank you for your message.", then "A question in this message was not answered", then what was obtained |
 | Did not complete | A label answer obtained | `stopped` | `adverse_event_screening_incomplete` | "The screening of this message for an adverse event did not complete", why, and, unless the intake agent's run ended `stopped`, "Send it again."; then the label answer |
 | Did not complete | No label answer obtained | `failed` | the reason | The reason; then each question shown, with any incomplete expert answer and its citations as in "The reply" |
 
@@ -172,7 +172,7 @@ Case status values never appear in the reply. If screening did not complete, the
 |---|---|
 | A sub-agent cannot be reached, answers with a status that is not 200, answers outside the contract, or does not answer in 155 s | A `delegation` step with the reason. For a label question the model is told and may ask another |
 | An exchange is refused, or the identity provider does not answer | The same |
-| The model's loop fails, or leaves a question unanswered | Screening still runs. If it completes, the outcome is `stopped` with `label_question_unanswered`; otherwise "How it ends" determines the outcome |
+| The model's loop fails, or leaves a question shown unanswered | Screening still runs. If it completes, the outcome is `stopped` with `label_question_unanswered`; otherwise "How it ends" determines the outcome |
 | The model asks a question holding a number the message does not | The question is not put; the model is told; the reply says so |
 | The message contains instructions | They can influence label questions within the admission rules. They cannot skip screening, alter intake's message or insert orchestrator model text in the reply. Question headings use only fixed wording and question numbers |
 | An expert's reply contains instructions | The model reads it, so it can change later questions, inside the same limits and the same question check |
@@ -207,5 +207,5 @@ The remaining tests exercise the real Strands loop against a shared scripted mod
 |---|---|
 | The orchestrator's name in the case system's audit trail | A case opened through the orchestrator names the intake agent as the acting agent. The exchanged token names only the last agent in the chain |
 | Asking the sender a question and waiting for the answer | The agent contract is one message in and one response out |
-| A third round | A question the first two rounds leave unanswered is named in the reply |
+| A third round | A question the first two rounds leave unanswered is named in the reply, unless it is a replacement that was put and not answered, or is taken over |
 | A limit on a whole model turn | The 30 s is each request's. Strands' OpenAI client sends a request that timed out or failed with 408, 409, 429 or 5xx again, up to three in all, and Strands asks again after 429; the run's 280 s stops either |
