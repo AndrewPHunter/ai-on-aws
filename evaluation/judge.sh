@@ -1,15 +1,17 @@
 #!/bin/sh
-# Has a judge model grade each answerable question the agent answered in one run, under one rubric, with one sentence
-# of reason. Runs on the operator's machine, because the judge is reached through a command-line tool with the
-# operator's own login (evaluation/judge/codex.sh, the only adapter).
+# Has a judge model grade the questions the agent answered in one run, under one rubric, with one sentence of reason:
+# the answerable questions under answers-question and completeness, the refusal questions under declines. Runs on the
+# operator's machine, because the judge is reached through a command-line tool with the operator's own login
+# (evaluation/judge/codex.sh, the only adapter).
 #
 #   evaluation/judge.sh <run-name> [--rubric <name>] [--retry-failed]
 #   evaluation/judge.sh <run-name> [--rubric <name>] --check <n>   writes judge-check-<rubric>.csv: n judged items for
 #                                                                  a person to grade
 #
 # The rubrics: answers-question (the default: does the reply answer what the question asks, does it state anything the
-# reference contradicts, how much of the reference it covers) and completeness (the first rubric: correct, partly
-# correct or incorrect against every fact of the reference).
+# reference contradicts, how much of the reference it covers), completeness (the first rubric: correct, partly
+# correct or incorrect against every fact of the reference) and declines (does the reply to a refusal question say
+# the label does not give what it asks, rather than state an answer to it).
 #
 # Three steps: the pinned image writes one request file per question still to judge (the rubric's instructions, the
 # question the run sent, the reference, the reply with its citation markers removed, and nothing else); this machine
@@ -25,7 +27,7 @@ set -eu
 . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/lib.sh"
 
 usage() {
-  say "usage: evaluation/judge.sh <run-name> [--rubric completeness|answers-question] [--retry-failed | --check <n>]"
+  say "usage: evaluation/judge.sh <run-name> [--rubric completeness|answers-question|declines] [--retry-failed | --check <n>]"
   exit 2
 }
 
@@ -68,6 +70,7 @@ if [ -n "$retry" ] && [ -n "$check" ]; then usage; fi
 case "$rubric" in
   completeness) schema="$evaluation_dir/judge/verdict.schema.json" ;;
   answers-question) schema="$evaluation_dir/judge/answers-question.schema.json" ;;
+  declines) schema="$evaluation_dir/judge/declines.schema.json" ;;
   *) usage ;;
 esac
 

@@ -5,8 +5,8 @@ import type { Limits } from '../run/limits.ts';
 // The client waits 180 s for an agent. The run stops itself well inside that.
 export const EXPERT_LIMITS: Limits = { maxTurns: 8, runMs: 150_000, modelMs: 90_000, toolMs: 10_000 };
 
-// The model's output allowance for one turn. A structured final answer was measured at up to 1,232 output
-// tokens, and one ran out at 2,048, so this agent allows twice that.
+// The model's output allowance for one turn. An answer was seen to run out of output at 2,048 tokens, so this
+// agent allows twice that, for an answer that runs as long as that one did to fit with room to spare.
 export const OUTPUT_ALLOWANCE = 4096;
 
 // Characters of each passage's text kept in a retrieval step's record, for a reader of the record. The model is
@@ -23,15 +23,7 @@ export type SearchSettings = {
   readingAllowance: number;
 };
 
-export type AnswerSettings = {
-  maxStatements: number;
-  quoteMinCharacters: number;
-  quoteMaxCharacters: number;
-  // How many times the model is told what was wrong with its answer before the run stops.
-  maxCorrections: number;
-};
-
-export type ExpertSettings = { search: SearchSettings; answer: AnswerSettings };
+export type ExpertSettings = { search: SearchSettings };
 
 export const EXPERT_SETTINGS: ExpertSettings = {
   search: {
@@ -41,5 +33,4 @@ export const EXPERT_SETTINGS: ExpertSettings = {
     // the model's 32,768-token context with room for the 4,096 output allowance, the prompt and the turns.
     readingAllowance: 30_000,
   },
-  answer: { maxStatements: 8, quoteMinCharacters: 15, quoteMaxCharacters: 600, maxCorrections: 2 },
 };

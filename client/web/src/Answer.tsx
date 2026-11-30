@@ -1,7 +1,8 @@
 // What a run came to, as the person at the desk reads it: while it runs, how long it has been going; when it
 // failed or did not complete, what happened and why; when it completed, whether the label answered, the reply
-// (which the person may edit before copying it) and the label passages it relies on. Used by the inbox and by
-// "Ask the label".
+// (which the person may edit before copying it) and the label passages it relies on. A run that stopped with a
+// reply shows what happened and why, says the reply is incomplete, and shows the reply and its passages as a
+// completed run does, without whether the label answered. Used by the inbox and by "Ask the label".
 
 import { useEffect, useRef, useState } from 'react';
 
@@ -32,21 +33,28 @@ export function RunAnswer({ run, working, replyTitle }: { run: Run; working: str
   }
 
   const { response } = run;
-  if (response.outcome !== 'completed') {
-    return (
-      <Problem>
-        <p className="problem__title">
-          {response.outcome === 'stopped' ? 'Handling stopped before it finished.' : 'This could not be handled.'}
-        </p>
-        <p>{response.stop_reason ?? 'No reason was given.'}</p>
-        <p>Read the message and answer it yourself.</p>
-      </Problem>
-    );
-  }
+  const completed = response.outcome === 'completed';
+  const replyShown = completed || (response.outcome === 'stopped' && response.reply.trim() !== '');
+  const problem = completed ? null : (
+    <Problem>
+      <p className="problem__title">
+        {response.outcome === 'stopped' ? 'Handling stopped before it finished.' : 'This could not be handled.'}
+      </p>
+      <p>{response.stop_reason ?? 'No reason was given.'}</p>
+      <p>
+        {replyShown
+          ? 'What the agent wrote is below. It is incomplete: read it before you use it.'
+          : 'Read the message and answer it yourself.'}
+      </p>
+    </Problem>
+  );
+  if (!replyShown) return problem;
 
   return (
     <>
-      {response.label_answer === undefined ? null : (
+      {problem}
+
+      {!completed || response.label_answer === undefined ? null : (
         <p className="labelanswer">{labelAnswerText(response.label_answer)}</p>
       )}
 

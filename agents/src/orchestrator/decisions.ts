@@ -89,17 +89,21 @@ function answered(question: Question): boolean {
   return question.put && question.call?.response?.outcome === 'completed';
 }
 
-// The questions the reply shows, in the order taken up: every question but one a question put replaces.
-export function shownQuestions(questions: readonly Question[]): Question[] {
-  const replaced = new Set(questions.flatMap((question) => (question.put && question.asked.replaces !== null ? [question.asked.replaces] : [])));
-  return questions.filter((question) => !replaced.has(question.id));
+// A question is taken over when a question put names it in `replaces` and that question was answered, or is itself
+// taken over. Answered means its run completed, whatever its label answer: a replacement that completed with a reason
+// it cannot answer still takes over. A question names only one taken up before it, so this ends.
+function takenOver(question: Question, questions: readonly Question[]): boolean {
+  return questions.some((later) => later.put && later.asked.replaces === question.id && (answered(later) || takenOver(later, questions)));
 }
 
-// A question is settled when it was answered, or replaced by one that is settled.
-function settled(question: Question, questions: readonly Question[]): boolean {
-  if (!question.put) return false;
-  if (answered(question)) return true;
-  return questions.some((later) => later.put && later.asked.replaces === question.id && settled(later, questions));
+// The questions the reply shows, in the order taken up: every question but one taken over, and but a replacement that
+// was put and is neither answered nor taken over, which is not shown and takes nothing over. A question not put is
+// always shown, whatever it named in `replaces`: `replaces` can name only a question put.
+export function shownQuestions(questions: readonly Question[]): Question[] {
+  return questions.filter((question) => {
+    if (takenOver(question, questions)) return false;
+    return !(question.put && question.asked.replaces !== null && !answered(question));
+  });
 }
 
 export const LABEL_QUESTION_UNANSWERED = 'label_question_unanswered';
@@ -117,11 +121,12 @@ export function screeningReason(screening: CallResult): string {
   return `The intake agent's run ended ${response.outcome}${response.stop_reason === null ? '.' : `: ${response.stop_reason}`}`;
 }
 
-// How the run ends: the rows of "How it ends" in docs/architecture/orchestrator.md.
+// How the run ends: the rows of "How it ends" in docs/architecture/orchestrator.md. When screening completed, the run
+// completes only if the model's loop finished and every question the reply shows was answered.
 export function howItEnds(run: RunResult): Pick<InvocationResponse, 'outcome' | 'stop_reason'> {
   if (screeningCompleted(run.screening)) {
-    const allSettled = run.loop.finished && run.questions.every((question) => settled(question, run.questions));
-    return allSettled ? { outcome: 'completed', stop_reason: null } : { outcome: 'stopped', stop_reason: LABEL_QUESTION_UNANSWERED };
+    const allAnswered = run.loop.finished && shownQuestions(run.questions).every(answered);
+    return allAnswered ? { outcome: 'completed', stop_reason: null } : { outcome: 'stopped', stop_reason: LABEL_QUESTION_UNANSWERED };
   }
   // A label answer obtained is one the reply shows.
   if (shownQuestions(run.questions).some(answered)) {
@@ -150,8 +155,10 @@ function caseActionSentences(run: RunResult): string[] {
 // is the only one shown and "On your question 2:" (for q2) otherwise; and "Medical Information" when the run
 // completed. Otherwise it begins as the ending's row says, with the same case-action sentences and each question
 // headed "Label question 2". Under each heading, the expert's reply word for word with its citation numbers moved by
-// the number of citations before it, or a plain sentence when it was not put or not answered. Nothing the
-// orchestrator's model wrote is in it: a question as it was put is in the run's steps only.
+// the number of citations before it; when the expert's run stopped with a reply, a sentence that the answer is
+// incomplete and why, then that reply in the same way; or a plain sentence when it was not put or not answered. A
+// question whose expert run stopped is not answered, even with a reply shown. Nothing the orchestrator's model wrote
+// is in it: a question as it was put is in the run's steps only.
 export function replyWithCitations(run: RunResult): { reply: string; citations: Citation[] } {
   const ending = howItEnds(run);
   const toSender = screeningCompleted(run.screening);
@@ -183,6 +190,12 @@ export function replyWithCitations(run: RunResult): { reply: string; citations: 
     const response = question.call?.response;
     if (response !== undefined && response !== null && response.outcome === 'completed') {
       parts.push(`${heading}\n\n${withCitationsMovedBy(response.reply, citations.length)}`);
+      citations.push(...response.citations);
+      continue;
+    }
+    if (response !== undefined && response !== null && response.outcome === 'stopped' && response.reply.trim() !== '') {
+      const reason = question.call?.failure ?? response.stop_reason ?? 'No reason was given.';
+      parts.push(`${heading}\n\nThe label expert's answer is incomplete. ${reason}\n\n${withCitationsMovedBy(response.reply, citations.length)}`);
       citations.push(...response.citations);
       continue;
     }

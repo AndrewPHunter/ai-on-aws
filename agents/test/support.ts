@@ -117,10 +117,10 @@ export function recordingTelemetry(): { telemetry: Telemetry; exported: () => Pr
 
 export type ModelAnswer =
   | { kind: 'text'; content: string }
-  | { kind: 'tools'; calls: Array<{ name: string; arguments: string }> }
+  | { kind: 'tools'; calls: Array<{ name: string; arguments: string }>; text?: string }
   | { kind: 'status'; status: number }
-  // A turn that used up its output allowance before writing anything.
-  | { kind: 'cutOff' };
+  // A turn that used up its output allowance, with any text it wrote before it.
+  | { kind: 'cutOff'; content?: string };
 
 export const cutOff: ModelAnswer = { kind: 'cutOff' };
 export const say = (content: string): ModelAnswer => ({ kind: 'text', content });
@@ -162,7 +162,7 @@ export async function startModel(t: TestContext, script: (request: ModelRequest,
     const tool_calls =
       answer.kind === 'tools' ? answer.calls.map((c) => ({ id: `call-${++callIds}`, type: 'function', function: c })) : undefined;
     sendJson(response, 200, {
-      choices: [{ finish_reason: answer.kind === 'cutOff' ? 'length' : tool_calls ? 'tool_calls' : 'stop', message: { role: 'assistant', content: answer.kind === 'text' ? answer.content : null, tool_calls } }],
+      choices: [{ finish_reason: answer.kind === 'cutOff' ? 'length' : tool_calls ? 'tool_calls' : 'stop', message: { role: 'assistant', content: (answer.kind === 'tools' ? answer.text : answer.content) ?? null, tool_calls } }],
       usage: { prompt_tokens: 10, completion_tokens: 5 },
     });
   }
@@ -171,21 +171,24 @@ export async function startModel(t: TestContext, script: (request: ModelRequest,
     const about = { id: 'resp-scripted', object: 'response', model: 'scripted', incomplete_details: null };
     const output: unknown[] = [];
     const events: Array<Record<string, unknown>> = [{ type: 'response.created', response: { ...about, status: 'in_progress', output: [] } }];
-    if (answer.kind === 'text') {
+    const written = answer.kind === 'tools' ? answer.text : answer.content;
+    if (written !== undefined) {
       const id = 'msg-scripted';
-      const part = { type: 'output_text', text: answer.content, annotations: [] };
+      const part = { type: 'output_text', text: written, annotations: [] };
       const done = { id, type: 'message', role: 'assistant', status: 'completed', content: [part] };
       events.push(
         { type: 'response.output_item.added', output_index: 0, item: { ...done, status: 'in_progress', content: [] } },
         { type: 'response.content_part.added', item_id: id, output_index: 0, content_index: 0, part: { ...part, text: '' } },
-        { type: 'response.output_text.delta', item_id: id, output_index: 0, content_index: 0, delta: answer.content },
-        { type: 'response.output_text.done', item_id: id, output_index: 0, content_index: 0, text: answer.content },
+        { type: 'response.output_text.delta', item_id: id, output_index: 0, content_index: 0, delta: written },
+        { type: 'response.output_text.done', item_id: id, output_index: 0, content_index: 0, text: written },
         { type: 'response.content_part.done', item_id: id, output_index: 0, content_index: 0, part },
         { type: 'response.output_item.done', output_index: 0, item: done },
       );
       output.push(done);
-    } else if (answer.kind === 'tools') {
-      answer.calls.forEach((c, index) => {
+    }
+    if (answer.kind === 'tools') {
+      answer.calls.forEach((c) => {
+        const index = output.length;
         const callId = `call-${++callIds}`;
         const id = `fc-${callId}`;
         const done = { id, type: 'function_call', call_id: callId, name: c.name, arguments: c.arguments, status: 'completed' };

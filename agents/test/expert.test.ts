@@ -1,6 +1,7 @@
-// The label expert's invariants ("Always true" in docs/architecture/expert-agent.md), one test each, at its handler,
-// through the real Strands loop and its real MCP client, with a scripted model server and a scripted retrieval
-// service on loopback. Every label name and passage here is invented.
+// The label expert's invariants ("Always true" in docs/architecture/expert-agent.md), one test each. Expert 2 calls the
+// function that rewrites the markers, with plain values; the others run at the handler, through the real Strands loop
+// and its real MCP client, with a scripted model server and a scripted retrieval service on loopback. Every label name
+// and passage here is invented.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -11,9 +12,11 @@ import { z } from 'zod';
 import { invocationResponseSchema } from '../../shared/agent-contract.ts';
 import type { InboundMessage, InvocationResponse } from '../../shared/agent-contract.ts';
 import type { TokenExchange } from '../../shared/token-exchange.ts';
+import { citedReply } from '../src/expert/checks.ts';
+import type { ShownPassage } from '../src/expert/checks.ts';
 import { EXPERT_SETTINGS } from '../src/expert/settings.ts';
 import { handleQuestion } from '../src/expert/strands.ts';
-import { CALLER, ask, clock, message, result, say, startMcp, startModel } from './support.ts';
+import { CALLER, ask, clock, cutOff, message, result, say, startMcp, startModel } from './support.ts';
 import type { ModelAnswer, ModelRequest, ToolAnswer } from './support.ts';
 
 const LIMITS = { maxTurns: 8, runMs: 60_000, modelMs: 30_000, toolMs: 20_000 };
@@ -80,21 +83,19 @@ async function rig(t: TestContext, script: (request: ModelRequest, nth: number) 
   return { model, service, run };
 }
 
-type Statement = { text: string; passages: string[]; quote: string };
-const GOOD: Statement = { text: 'The usual adult dose is 20 mg once daily.', passages: ['P1'], quote: 'usual adult dose is 20 mg once daily' };
+const ANSWER = say('The usual adult dose is 20 mg once daily with food [P1].');
 
 // Find the label, search it, then each answer in turn.
 const findSearchThen =
   (...finals: ModelAnswer[]) =>
   (_request: ModelRequest, nth: number): ModelAnswer =>
     [ask(['find_labels', { drug: 'Examplamab' }]), ask(['search_label', { set_id: EXAMPLAMAB.set_id, query: 'adult dose' }]), ...finals][nth] ?? say('No more.');
-const answer = (...statements: Statement[]): ModelAnswer => ask(['answer', { statements }]);
 
 const searches = (calls: Array<{ tool: string }>): number => calls.filter((c) => c.tool === 'search_label').length;
 
 test('expert 1. the agent calls the model, find_labels and search_label, and nothing else', async (t) => {
   const script = (_request: ModelRequest, nth: number): ModelAnswer =>
-    [ask(['find_labels', { drug: 'Examplamab' }], ['delete_label', { set_id: EXAMPLAMAB.set_id }]), ask(['search_label', { set_id: EXAMPLAMAB.set_id, query: 'dose' }]), answer(GOOD)][nth] ??
+    [ask(['find_labels', { drug: 'Examplamab' }], ['delete_label', { set_id: EXAMPLAMAB.set_id }]), ask(['search_label', { set_id: EXAMPLAMAB.set_id, query: 'dose' }]), ANSWER][nth] ??
     say('No more.');
   const { service, run } = await rig(t, script, { extra: 'delete_label' });
   const response = await run();
@@ -102,29 +103,58 @@ test('expert 1. the agent calls the model, find_labels and search_label, and not
   assert.deepEqual([...new Set(service.calls.map((c) => c.tool))].sort(), ['find_labels', 'search_label']);
 });
 
-test('expert 2. text the model writes reaches the reply only as statements that passed every check', async (t) => {
-  const rows: Array<{ name: string; bad: Statement }> = [
-    { name: 'a quote not in the passage', bad: { text: 'Zebra: take it with water.', passages: ['P1'], quote: 'take it with a full glass of water' } },
-    { name: 'a number not in the passage', bad: { text: 'Zebra: up to 60 mg a day.', passages: ['P1'], quote: 'Do not take more than 40 mg in one day' } },
-    { name: 'a statement citing nothing', bad: { text: 'Zebra: no more than 40 mg in one day.', passages: [], quote: 'Do not take more than 40 mg in one day' } },
+// A passage shown in a run, as the run holds it.
+const shownAs = (n: number, text: string): ShownPassage => ({
+  handle: `P${n}`,
+  passageId: `${EXAMPLAMAB.set_id}/chunk-${n}`,
+  text,
+  names: EXAMPLAMAB.names,
+  section: `2.${n} Section ${n}`,
+  setId: EXAMPLAMAB.set_id,
+  version: 3,
+  effectiveDate: '20240102',
+  source: EXAMPLAMAB.source,
+});
+
+test('expert 2. the reply is the final text changed only by its markers, then trimmed', () => {
+  // P1 and P3 were shown; P2 was seen but not shown, and P9 never given.
+  const shown = new Map([
+    ['P1', shownAs(1, DOSE)],
+    ['P3', shownAs(3, STORAGE)],
+  ]);
+  const rows: Array<[text: string, reply: string]> = [
+    ['Dose and storage [P1, P3].', 'Dose and storage [1][2].'],
+    ['Take it with food [P9]. Keep it cold [P2].', 'Take it with food. Keep it cold.'],
+    ['[P9] Take it with food.\n[P2]', 'Take it with food.'],
+    ['The dose [P9][P1].', 'The dose [1].'],
+    ['The dose [P1][P9].', 'The dose [1].'],
+    ['Left as written [p1] and [P1-P3].', 'Left as written [p1] and [P1-P3].'],
   ];
-  for (const row of rows) {
-    const { run } = await rig(t, findSearchThen(answer(GOOD, row.bad), answer(GOOD)));
-    const response = await run();
-    assert.equal(response.outcome, 'completed', row.name);
-    assert.ok(response.reply.includes(GOOD.text), `${row.name}: the passing statement is not in the reply`);
-    assert.equal(response.reply.includes('Zebra'), false, `${row.name}: a statement that failed a check reached the reply`);
+  for (const [text, reply] of rows) {
+    assert.equal(citedReply(text, shown).reply, reply, text);
   }
 });
 
-test('expert 3. every citation names the passage the quote was found in, with its label, version, date and page as the service returned them', async (t) => {
-  const { run } = await rig(t, findSearchThen(answer({ text: 'Store the vials cold.', passages: ['P1', 'P2'], quote: 'between 2 and 8 degrees in their carton' })));
-  const response = await run();
-  const found = passage(EXAMPLAMAB, 2, STORAGE);
-  assert.deepEqual(
-    response.citations.map(({ passage: id, set_id, version, effective_date, source, drug }) => ({ id, set_id, version, effective_date, source, drug })),
-    [{ id: found.chunk_id, set_id: EXAMPLAMAB.set_id, version: 3, effective_date: '20240102', source: EXAMPLAMAB.source, drug: 'Examplamab' }],
-  );
+test('expert 3. citations are the shown passages the reply names, each once, in the order first named, whole and as the service returned them', async (t) => {
+  const citation = (n: number, text: string) => ({
+    drug: 'Examplamab',
+    section: `2 DOSAGE > 2.${n} Section ${n}`,
+    quote: text,
+    set_id: EXAMPLAMAB.set_id,
+    version: 3,
+    effective_date: '20240102',
+    source: EXAMPLAMAB.source,
+    passage: `${EXAMPLAMAB.set_id}/chunk-${n}`,
+  });
+
+  const all = await rig(t, findSearchThen(say('Keep the vials cold [P2]. Take it with food [P1]. Keep them in the carton [P2].')));
+  const named = await all.run();
+  assert.deepEqual(named.citations, [citation(2, STORAGE), citation(1, DOSE)], 'every passage shown');
+
+  // An allowance that shows P1 and not P2.
+  const some = await rig(t, findSearchThen(say('Take it with food [P1]. Keep it cold [P2].')));
+  const onlyShown = await some.run(undefined, DOSE.length + 40);
+  assert.deepEqual([onlyShown.reply, onlyShown.citations], ['Take it with food [1]. Keep it cold.', [citation(1, DOSE)]], 'only P1 shown');
 });
 
 test('expert 4. a search that could not be made is never told to the model and never repeated, an unknown error code included', async (t) => {
@@ -141,7 +171,7 @@ test('expert 4. a search that could not be made is never told to the model and n
 
 test('expert 5. the token the agent got for the retrieval service goes to it on every request, and neither the caller\'s token nor anything else of the message; the model gets the text only', async (t) => {
   const inbound = { id: 'msg-identifier-of-expert-5', received_at: '2026-02-27T07:41:00.000Z', sender: 'sender.of.expert5@clinic.example', text: 'What is the usual adult dose of Examplamab?' };
-  const { model, service, run } = await rig(t, findSearchThen(answer(GOOD)));
+  const { model, service, run } = await rig(t, findSearchThen(ANSWER));
   await run(inbound);
   assert.ok(service.requests.length > 0);
   const hidden = [inbound.id, inbound.received_at, inbound.sender];
@@ -157,7 +187,7 @@ test('expert 5. the token the agent got for the retrieval service goes to it on 
 });
 
 test('expert 6. no passage is cut: it is shown whole or named as not shown', async (t) => {
-  const { model, run } = await rig(t, findSearchThen(answer(GOOD)));
+  const { model, run } = await rig(t, findSearchThen(ANSWER));
   await run(undefined, DOSE.length + 40);
   const shown = model.requests[2]?.outputs.at(-1)?.output ?? '';
   for (const text of [DOSE, STORAGE]) {
@@ -170,10 +200,10 @@ test('expert 6. no passage is cut: it is shown whole or named as not shown', asy
 
 test('expert 7. runs share no state', async (t) => {
   const script = (request: ModelRequest, nth: number): ModelAnswer => {
-    const [drug, statement]: [Label, Statement] = request.user.includes('Inventorin')
-      ? [INVENTORIN, { text: 'Inventorin is stored cold.', passages: ['P1'], quote: 'between 2 and 8 degrees' }]
-      : [EXAMPLAMAB, GOOD];
-    const steps = [ask(['find_labels', { drug: drug.names[0] }]), ask(['search_label', { set_id: drug.set_id, query: 'question' }]), answer(statement)];
+    const [drug, final]: [Label, ModelAnswer] = request.user.includes('Inventorin')
+      ? [INVENTORIN, say('Inventorin is stored between 2 and 8 degrees [P1].')]
+      : [EXAMPLAMAB, ANSWER];
+    const steps = [ask(['find_labels', { drug: drug.names[0] }]), ask(['search_label', { set_id: drug.set_id, query: 'question' }]), final];
     return steps[nth] ?? say('No more.');
   };
   const { run } = await rig(t, script);
@@ -183,21 +213,57 @@ test('expert 7. runs share no state', async (t) => {
   assert.deepEqual([one.citations.length, two.citations.length], [1, 1]);
 });
 
-test('expert 8. whatever goes wrong, the run ends inside the contract, and nothing the model wrote that did not pass the checks is in the reply', async (t) => {
-  const unchecked = 'Zebra: take as much as you like.';
-  const bad: Statement = { text: unchecked, passages: ['P1'], quote: 'take as much as you like' };
+test('expert 8. every run returns an outcome within the contract', async (t) => {
   const refused: TokenExchange = () => Promise.resolve({ kind: 'refused', reason: 'provider_refused', detail: 'The identity provider refused the token exchange.' });
-  const rows: Array<{ name: string; script: (request: ModelRequest, nth: number) => ModelAnswer; exchange?: TokenExchange }> = [
-    { name: 'the exchange is refused', script: findSearchThen(answer(GOOD)), exchange: refused },
-    { name: 'the model never calls a final tool', script: findSearchThen(say(unchecked)) },
-    { name: 'the model server fails', script: (request, nth) => (nth < 2 ? findSearchThen()(request, nth) : { kind: 'status', status: 400 }) },
-    { name: 'the answer never passes', script: findSearchThen(answer(bad), answer(bad), answer(bad)) },
+  // The search turn also writes text, then the model answers.
+  const searchWithTextBesideIt = (request: ModelRequest, nth: number): ModelAnswer =>
+    nth === 1
+      ? { kind: 'tools', text: 'Zebra: looking it up.', calls: [{ name: 'search_label', arguments: JSON.stringify({ set_id: EXAMPLAMAB.set_id, query: 'dose' }) }] }
+      : findSearchThen(ANSWER)(request, nth);
+  type Want = { outcome: string; reply: string; citations: number; label_answer: string | null; model_asked: boolean };
+  const rows: Array<{ name: string; script: (request: ModelRequest, nth: number) => ModelAnswer; exchange?: TokenExchange; want: Want }> = [
+    {
+      name: 'the exchange is refused',
+      script: findSearchThen(ANSWER),
+      exchange: refused,
+      want: { outcome: 'failed', reply: '', citations: 0, label_answer: null, model_asked: false },
+    },
+    {
+      name: 'the model server fails',
+      script: (request, nth) => (nth < 2 ? findSearchThen()(request, nth) : { kind: 'status', status: 400 }),
+      want: { outcome: 'failed', reply: '', citations: 0, label_answer: null, model_asked: true },
+    },
+    {
+      name: 'the model ends a turn with no text',
+      script: findSearchThen(say(' \n ')),
+      want: { outcome: 'stopped', reply: '', citations: 0, label_answer: null, model_asked: true },
+    },
+    {
+      name: 'the final text holds only a handle of a passage not shown',
+      script: findSearchThen(say('[P9]')),
+      want: { outcome: 'stopped', reply: '', citations: 0, label_answer: null, model_asked: true },
+    },
+    {
+      name: 'text beside a tool call, then an answer',
+      script: searchWithTextBesideIt,
+      want: { outcome: 'completed', reply: 'The usual adult dose is 20 mg once daily with food [1].', citations: 1, label_answer: 'answered', model_asked: true },
+    },
+    {
+      name: 'cut off twice, after writing text',
+      script: findSearchThen(cutOff, { kind: 'cutOff', content: 'The usual adult dose is 20 mg [P1] and ' }),
+      want: { outcome: 'stopped', reply: 'The usual adult dose is 20 mg [1] and', citations: 1, label_answer: null, model_asked: true },
+    },
   ];
   for (const row of rows) {
     const { model, run } = await rig(t, row.script, { exchange: row.exchange });
     const response = await run();
-    assert.notEqual(response.outcome, 'completed', row.name);
-    if (row.exchange) assert.deepEqual([response.outcome, model.requests.length], ['failed', 0], `${row.name}: the run did not fail before the model was asked`);
-    assert.equal(JSON.stringify({ reply: response.reply, stop: response.stop_reason, citations: response.citations }).includes('Zebra'), false, row.name);
+    const got: Want = {
+      outcome: response.outcome,
+      reply: response.reply,
+      citations: response.citations.length,
+      label_answer: response.label_answer ?? null,
+      model_asked: model.requests.length > 0,
+    };
+    assert.deepEqual(got, row.want, row.name);
   }
 });

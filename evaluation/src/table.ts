@@ -18,6 +18,15 @@ export function formatScores(scores: Scores): string[] {
   lines.push(`label answers: ${Object.entries(scores.labelAnswers).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, count]) => `${name} ${count}`).join(', ')}`);
   lines.push('declining:');
   lines.push(row('refusal questions declined', scores.declining.refusalDeclined));
+  const declines = scores.declinesJudged ?? null;
+  if (declines === null) lines.push('  refusal questions declined, judged: not judged');
+  else {
+    lines.push(
+      `${row('refusal questions declined, judged', declines.refusalDeclined)}; left out ${declines.leftOut} answered with no declines judgment (judged ${declines.judged}, judge failures ${declines.failures})`,
+    );
+    const agreement = scores.declinesAgreement ?? null;
+    if (agreement !== null) lines.push(row('the judge agrees with the person (declines)', agreement.judgeAndPersonAgree));
+  }
   lines.push(row('answerable questions answered', scores.declining.answerableAnswered));
   lines.push(row('declined questions that were refusal questions', scores.declining.declinedThatWereRefusal));
   lines.push('answers:');

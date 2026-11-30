@@ -2,7 +2,7 @@
 # The judge adapter for Codex: reads one JSON request on standard input (instructions, question, reference, reply)
 # and writes one JSON verdict on standard output, in the schema of the rubric the request was written for (the schema
 # file is the argument: evaluation/judge/verdict.schema.json for completeness, answers-question.schema.json for
-# answers-question). Runs on the operator's machine with the operator's own Codex login; it is never run in a
+# answers-question, declines.schema.json for declines). Runs on the operator's machine with the operator's own Codex login; it is never run in a
 # container.
 #
 #   evaluation/judge/codex.sh <schema-file> < request.json > verdict.json

@@ -37,7 +37,7 @@ import { basename, dirname, join } from 'node:path';
 import { InputError, benchmarkExtras, manifestSetIds, parseQuestions, readText } from './benchmark.ts';
 import type { BenchmarkExtra, Question } from './benchmark.ts';
 import { compareByThird, compareScores, formatComparison } from './compare.ts';
-import { checkFile, checkFileName, collectJudging, personAnswers, personVerdicts, prepareJudging, readCheckFile, readJudgments, toJudge } from './judge.ts';
+import { checkFile, checkFileName, collectJudging, personAnswers, personDeclines, personVerdicts, prepareJudging, readCheckFile, readJudgments, toJudge } from './judge.ts';
 import { wordingOverlap } from './overlap.ts';
 import type { Cuts } from './overlap.ts';
 import { REWORD_CHECK_FILE, collectRewording, prepareChecks, prepareRewording, rewordCheckFile, rewordInstructionsSha256, rewriterDescribeSchema } from './reword.ts';
@@ -119,7 +119,7 @@ const flag = (values: Map<string, string>, name: string): string => values.get(n
 
 function rubricFlag(values: Map<string, string>): RubricName {
   const value = flag(values, 'rubric');
-  if (!isRubricName(value)) throw new UsageError(`--rubric must be completeness or answers-question`);
+  if (!isRubricName(value)) throw new UsageError(`--rubric must be completeness, answers-question or declines`);
   return value;
 }
 
@@ -315,6 +315,8 @@ async function run(argv: readonly string[], io: CommandIo): Promise<number> {
       personVerdicts: await checks('completeness', personVerdicts),
       answersJudgments: await readJudgments(runDir, 'answers-question'),
       answersPersonChecks: await checks('answers-question', personAnswers),
+      declinesJudgments: await readJudgments(runDir, 'declines'),
+      declinesPersonChecks: await checks('declines', personDeclines),
       overlap,
       variant: sample.variant,
       reworded: sample.reworded,
@@ -389,7 +391,7 @@ async function run(argv: readonly string[], io: CommandIo): Promise<number> {
     const { questions } = await readRunSample(flag(values, 'sample'), runDir);
     const judgments = await readJudgments(runDir, rubric);
     if (judgments === null) throw new InputError(`the run ${basename(runDir)} has no ${rubric} judgments: run evaluation/judge.sh --rubric ${rubric} first`);
-    await writeFile(join(runDir, checkFileName(rubric)), checkFile(rubric, toJudge(questions, await readRecords(runDir)), judgments, count));
+    await writeFile(join(runDir, checkFileName(rubric)), checkFile(rubric, toJudge(rubric, questions, await readRecords(runDir)), judgments, count));
     io.log(`wrote ${checkFileName(rubric)} beside the run: fill in its person columns, then run evaluation/score.sh`);
     return 0;
   }

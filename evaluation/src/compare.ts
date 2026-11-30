@@ -45,10 +45,10 @@ export function compareByThird(a: Pick<Scores, 'perQuestion' | 'overlap'>, b: Pi
 }
 
 export function formatComparison(nameA: string, nameB: string, rows: readonly Paired[]): string[] {
-  const lines = [`${'measure'.padEnd(22)} ${'n'.padStart(4)} ${'both'.padStart(5)} ${`only ${nameA}`.padStart(12)} ${`only ${nameB}`.padStart(12)} ${'neither'.padStart(8)}  sign test p`];
+  const lines = [`${'measure'.padEnd(24)} ${'n'.padStart(4)} ${'both'.padStart(5)} ${`only ${nameA}`.padStart(12)} ${`only ${nameB}`.padStart(12)} ${'neither'.padStart(8)}  sign test p`];
   for (const row of rows) {
     lines.push(
-      `${row.measure.padEnd(22)} ${String(row.questions).padStart(4)} ${String(row.both).padStart(5)} ${String(row.onlyA).padStart(12)} ${String(row.onlyB).padStart(12)} ${String(row.neither).padStart(8)}  ${row.questions === 0 ? '-' : row.signTestP.toFixed(4)}`,
+      `${row.measure.padEnd(24)} ${String(row.questions).padStart(4)} ${String(row.both).padStart(5)} ${String(row.onlyA).padStart(12)} ${String(row.onlyB).padStart(12)} ${String(row.neither).padStart(8)}  ${row.questions === 0 ? '-' : row.signTestP.toFixed(4)}`,
     );
   }
   return lines;

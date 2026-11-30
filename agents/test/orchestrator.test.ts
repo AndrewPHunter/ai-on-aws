@@ -28,9 +28,10 @@ const citation = (quote: string): Citation => ({
 const response = (id: string, fields: Partial<DelegatedResponse>): DelegatedResponse => ({
   agent: { id, implementation: 'Strands' }, outcome: 'completed', stop_reason: null, reply: '', citations: [], case_actions: [], steps: [], ...fields,
 });
-// The expert's reply as replyFor writes it: each paragraph ends with its citation's number.
+// The expert's reply in this fixture: its citation numbers end its paragraphs, one to each.
 const expertSaid = (...quotes: string[]): DelegatedResponse =>
   response('expert', { reply: quotes.map((quote, n) => `${quote} [${n + 1}]`).join('\n\n'), citations: quotes.map(citation), label_answer: 'answered' });
+const expertStopped = (quote: string): DelegatedResponse => response('expert', { outcome: 'stopped', stop_reason: 'It was cut off twice.', reply: `${quote} [1]`, citations: [citation(quote)] });
 const intakeSaid = (messageId: string): DelegatedResponse =>
   response('intake-strands', { reply: 'INTAKE-REPLY', case_actions: [{ kind: 'case_opened', case_id: `C-${messageId}`, status: 'incomplete' }] });
 
@@ -155,34 +156,39 @@ test('orchestrator', async (t) => {
     assert.deepEqual(['INTAKE-REPLY', `C-${twoRounds.inbound.id}`].filter((value) => all.includes(value)), [], 'the model was shown the intake agent\'s result');
   });
 
-  await t.test('orchestrator 4. the reply is code\'s: no model text, each expert reply word for word with its numbers moved, a replaced question not shown', () => {
+  await t.test('orchestrator 4. the reply is code\'s: no model text, each expert reply word for word with its numbers moved, a question not shown once its replacement is answered, nor a replacement that is not', () => {
     assert.equal(twoRounds.response.reply.includes('MODEL-WROTE-THIS'), false, 'the model\'s text is in the reply');
-    const { reply } = replyWithCitations(result([put('q1', expertSaid('Alpha.', 'Beta.')), put('q2', expertSaid('Gamma.')), put('q3', expertSaid('Delta.')), put('q4', expertSaid('Epsilon.'), 'q3')]));
+    const inline = response('expert', { reply: 'Zeta [1] and eta [2], so theta [1][2].', citations: [citation('Zeta.'), citation('Eta.')], label_answer: 'answered' });
+    const { reply } = replyWithCitations(result([put('q1', expertSaid('Alpha.', 'Beta.')), put('q2', expertSaid('Gamma.')), put('q3', expertSaid('Delta.')), put('q4', expertSaid('Epsilon.'), 'q3'), put('q5', inline), put('q6', expertStopped('Iota.')), put('q7', expertSaid('Kappa.')), put('q8', null, 'q7')]));
+    assert.ok(reply.includes('On your question 7:\n\nKappa. [8]') && !reply.includes('On your question 8'), 'a replacement that failed is shown, or hides the question it replaces');
     assert.ok(reply.includes('On your question 2:\n\nGamma. [3]'), 'a reply after another is not word for word with its number moved');
+    assert.ok(reply.includes('On your question 5:\n\nZeta [5] and eta [6], so theta [5][6].'), 'a number inside a paragraph or beside another is not moved');
+    assert.match(reply, /On your question 6:\n\n[^\n]* It was cut off twice\.\n\nIota\. \[7\]/, 'a stopped reply is not shown after its stop reason, its number moved');
     assert.equal(reply.includes('On your question 3') || reply.includes('Delta.'), false, 'a replaced question is shown');
     assert.deepEqual(['Model-named-medicine', 'Model-written question'].filter((text) => reply.includes(text)), [], 'text the model wrote for a question is in the reply');
   });
 
   await t.test('orchestrator 5. citations are the shown replies\', each number naming its own; case actions are the intake agent\'s; no label_answer', () => {
-    const { reply, citations } = replyWithCitations(result([put('q1', expertSaid('Alpha.', 'Beta.')), put('q2', expertSaid('Gamma.'))]));
+    const { reply, citations } = replyWithCitations(result([put('q1', expertSaid('Alpha.', 'Beta.')), put('q2', expertSaid('Gamma.')), put('q3', expertStopped('Iota.'))]));
     const named = [...reply.matchAll(/^(.*) \[(\d+)\]$/gm)].map((match) => [match[1], citations[Number(match[2]) - 1]?.quote]);
-    assert.deepEqual(named, [['Alpha.', 'Alpha.'], ['Beta.', 'Beta.'], ['Gamma.', 'Gamma.']]);
-    assert.equal(citations.length, 3);
+    assert.deepEqual(named, [['Alpha.', 'Alpha.'], ['Beta.', 'Beta.'], ['Gamma.', 'Gamma.'], ['Iota.', 'Iota.']]);
+    assert.equal(citations.length, 4);
     assert.deepEqual(twoRounds.response.case_actions, intakeSaid(twoRounds.inbound.id).case_actions);
     assert.equal('label_answer' in twoRounds.response, false);
   });
 
-  await t.test('orchestrator 6. a run ends completed only when screened and every question settled; otherwise the row that describes it', () => {
+  await t.test('orchestrator 6. a run ends completed only when screened, the loop finished and every question shown answered; otherwise the row that describes it', () => {
     const unscreened: CallResult = { failure: 'The intake agent could not be reached.', response: null };
     const rows: Array<[string, RunResult, string, string | null]> = [
       ['none asked', result([]), 'completed', null],
       ['answered, and one replaced by an answered one', result([put('q1', expertSaid('A.')), put('q2', null), put('q3', expertSaid('B.'), 'q2')]), 'completed', null],
-      ['one not put', result([put('q1', expertSaid('A.')), { id: 'q2', put: false, reason: 'It is in round 3.' }]), 'stopped', 'label_question_unanswered'],
+      ['answered, its replacement not answered', result([put('q1', expertSaid('A.')), put('q2', null, 'q1')]), 'completed', null],
+      ['one not put',result([put('q1', expertSaid('A.')), { id: 'q2', put: false, reason: 'It is in round 3.' }]), 'stopped', 'label_question_unanswered'],
       ['one neither answered nor replaced', result([put('q1', null)]), 'stopped', 'label_question_unanswered'],
       ['the model\'s loop failed', result([], CLEAN, false), 'stopped', 'label_question_unanswered'],
       ['not screened, a label answer obtained', result([put('q1', expertSaid('A.'))], unscreened), 'stopped', 'adverse_event_screening_incomplete'],
       ['not screened, nothing obtained', result([put('q1', null)], unscreened), 'failed', unscreened.failure],
-      ['not screened, the only label answer replaced', result([put('q1', expertSaid('A.')), put('q2', null, 'q1')], unscreened), 'failed', unscreened.failure],
+      ['not screened, the only label answer\'s replacement not answered', result([put('q1', expertSaid('A.')), put('q2', null, 'q1')], unscreened), 'stopped', 'adverse_event_screening_incomplete'],
     ];
     for (const [name, run, outcome, stopReason] of rows) assert.deepEqual(howItEnds(run), { outcome, stop_reason: stopReason }, name);
     const stoppedIntake: CallResult = { failure: null, response: response('intake-strands', { outcome: 'stopped', stop_reason: 'A person must read this message.' }) };
