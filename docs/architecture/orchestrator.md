@@ -89,6 +89,8 @@ A question is sent only when all admission rules pass:
 - The call is within two questions per round and two rounds.
 - At least 160 s remain: the 155 s call limit plus a 5 s margin. This makes 120 s into the run the latest start time for a round, leaving time to record its calls before the 280 s deadline.
 
+The label expert receives as its text only the question as put, `<medicine>: <question>` under an id of its own, never the sender's message. The prompt tells the model to carry into the question the dose, strength, route and any other fact from the message that the answer depends on. Code refuses a question holding a number that is not in the message, but does not check that a fact the answer needs was carried.
+
 ## Modules and what each owns
 
 | Module | Owns | Knows nothing about |
